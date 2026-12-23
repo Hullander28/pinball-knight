@@ -1,0 +1,821 @@
+import { AudioBus } from "./audio";
+import {
+  PAL,
+  comicText,
+  drawBanner,
+  drawBumperMini,
+  drawCastleSilhouette,
+  drawChest,
+  drawCoin,
+  drawGate,
+  drawGoblin,
+  drawIvy,
+  drawKnight,
+  drawSkeleton,
+  drawSkeletonKing,
+  drawSky,
+  drawStoneBlock,
+  drawTorch,
+  ink,
+} from "./draw";
+import { Fx } from "./fx";
+import { Input } from "./input";
+
+export const KNIGHT_H = 72;
+export const BALL_H = 36;
+export const VIEW_H = KNIGHT_H / 0.115;
+
+export interface AdventureResult {
+  done: boolean;
+  died: boolean;
+  coins: number;
+  score: number;
+  perk?: "centerPost" | "mult2";
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface Platform extends Rect {
+  oneWay?: boolean;
+}
+
+interface Enemy {
+  kind: "skeleton" | "goblin" | "guard";
+  x: number;
+  y: number;
+  vx: number;
+  hp: number;
+  facing: number;
+  alive: boolean;
+  telegraph: number;
+  cooldown: number;
+  shielded: boolean;
+  home: number;
+}
+
+interface Coin {
+  x: number;
+  y: number;
+  taken: boolean;
+}
+
+interface Pickup {
+  x: number;
+  y: number;
+  kind: "centerPost" | "mult2" | "chest";
+  taken: boolean;
+}
+
+interface MiniBumper {
+  x: number;
+  y: number;
+  r: number;
+  flash: number;
+}
+
+interface StageDef {
+  name: string;
+  width: number;
+  ground: number;
+  platforms: Platform[];
+  tunnels: Rect[];
+  coins: Coin[];
+  pickups: Pickup[];
+  enemies: Enemy[];
+  bumpers: MiniBumper[];
+  ramps: { x: number; y: number; w: number; h: number; dir: number }[];
+  gateX: number;
+  spawnX: number;
+  boss: boolean;
+}
+
+export interface AdventureUpgrades {
+  sword: number;
+  roll: number;
+}
+
+function enemy(
+  kind: Enemy["kind"],
+  x: number,
+  y: number,
+  shielded = false,
+): Enemy {
+  return {
+    kind,
+    x,
+    y,
+    vx: kind === "goblin" ? 70 : 46,
+    hp: kind === "guard" ? 3 : kind === "goblin" ? 2 : 2,
+    facing: -1,
+    alive: true,
+    telegraph: 0,
+    cooldown: 0.6,
+    shielded,
+    home: x,
+  };
+}
+
+function stage1(): StageDef {
+  const g = 560;
+  return {
+    name: "SUNLIT CASTLE RAMPARTS",
+    width: 4600,
+    ground: g,
+    spawnX: 80,
+    gateX: 4440,
+    boss: false,
+    platforms: [
+      { x: 0, y: g, w: 980, h: 80 },
+      { x: 1080, y: g, w: 820, h: 80 },
+      { x: 1900, y: g, w: 2700, h: 80 },
+      { x: 420, y: g - 110, w: 140, h: 18, oneWay: true },
+      { x: 640, y: g - 190, w: 120, h: 18, oneWay: true },
+      { x: 1180, y: g - 120, w: 150, h: 18, oneWay: true },
+      { x: 2140, y: g - 130, w: 160, h: 18, oneWay: true },
+      { x: 2480, y: g - 200, w: 140, h: 18, oneWay: true },
+      { x: 3180, y: g - 140, w: 180, h: 18, oneWay: true },
+      { x: 3520, y: g - 210, w: 130, h: 18, oneWay: true },
+      { x: 1680, y: g - 68, w: 220, h: 22 },
+      { x: 3920, y: g - 68, w: 240, h: 22 },
+    ],
+    tunnels: [
+      { x: 1680, y: g - 46, w: 220, h: 46 },
+      { x: 3920, y: g - 46, w: 240, h: 46 },
+    ],
+    coins: [
+      c(180, g - 40),
+      c(240, g - 40),
+      c(460, g - 150),
+      c(680, g - 230),
+      c(900, g - 40),
+      c(1220, g - 160),
+      c(1400, g - 40),
+      c(1740, g - 28),
+      c(1800, g - 28),
+      c(1860, g - 28),
+      c(2200, g - 170),
+      c(2540, g - 240),
+      c(2800, g - 40),
+      c(3240, g - 180),
+      c(3560, g - 250),
+      c(3720, g - 40),
+      c(4000, g - 28),
+      c(4080, g - 28),
+      c(4300, g - 40),
+    ],
+    pickups: [
+      { x: 1840, y: g - 28, kind: "chest", taken: false },
+      { x: 3560, y: g - 250, kind: "centerPost", taken: false },
+    ],
+    enemies: [
+      enemy("skeleton", 520, g),
+      enemy("goblin", 860, g),
+      enemy("skeleton", 1320, g),
+      enemy("guard", 2000, g, true),
+      enemy("goblin", 2360, g),
+      enemy("skeleton", 2900, g),
+      enemy("guard", 3400, g, true),
+      enemy("goblin", 3780, g),
+      enemy("skeleton", 4240, g),
+    ],
+    bumpers: [
+      { x: 2680, y: g - 28, r: 22, flash: 0 },
+      { x: 2760, y: g - 70, r: 22, flash: 0 },
+    ],
+    ramps: [{ x: 2580, y: g - 18, w: 90, h: 18, dir: 1 }],
+  };
+}
+
+function stage2(): StageDef {
+  const g = 560;
+  return {
+    name: "CASTLE KEEP APPROACH",
+    width: 3200,
+    ground: g,
+    spawnX: 80,
+    gateX: 2480,
+    boss: true,
+    platforms: [
+      { x: 0, y: g, w: 3200, h: 90 },
+      { x: 360, y: g - 120, w: 150, h: 18, oneWay: true },
+      { x: 620, y: g - 200, w: 140, h: 18, oneWay: true },
+      { x: 980, y: g - 68, w: 220, h: 22 },
+      { x: 1400, y: g - 140, w: 160, h: 18, oneWay: true },
+      { x: 1760, y: g - 190, w: 140, h: 18, oneWay: true },
+      { x: 2680, y: g, w: 520, h: 90 },
+    ],
+    tunnels: [{ x: 980, y: g - 46, w: 220, h: 46 }],
+    coins: [
+      c(200, g - 40),
+      c(400, g - 160),
+      c(660, g - 240),
+      c(1040, g - 28),
+      c(1120, g - 28),
+      c(1460, g - 180),
+      c(1800, g - 230),
+      c(2100, g - 40),
+      c(2300, g - 40),
+    ],
+    pickups: [{ x: 1800, y: g - 230, kind: "mult2", taken: false }],
+    enemies: [
+      enemy("goblin", 480, g),
+      enemy("skeleton", 820, g),
+      enemy("guard", 1280, g, true),
+      enemy("goblin", 1680, g),
+      enemy("skeleton", 2140, g),
+    ],
+    bumpers: [{ x: 1560, y: g - 28, r: 22, flash: 0 }],
+    ramps: [],
+  };
+}
+
+function c(x: number, y: number): Coin {
+  return { x, y, taken: false };
+}
+
+export class AdventureMode {
+  stage: StageDef;
+  px = 80;
+  py = 560;
+  vx = 0;
+  vy = 0;
+  facing = 1;
+  onGround = false;
+  coyote = 0;
+  jumpBuf = 0;
+  ball = false;
+  slashT = 0;
+  bashT = 0;
+  combo = 0;
+  comboWindow = 0;
+  hurtT = 0;
+  walk = 0;
+  camX = 0;
+  time = 0;
+  coinsGot = 0;
+  scoreGot = 0;
+  perk?: "centerPost" | "mult2";
+  gateOpen = false;
+  finished = false;
+  dead = false;
+  bossHp = 18;
+  bossMax = 18;
+  bossX = 2920;
+  bossY = 560;
+  bossFacing = -1;
+  bossTele = 0;
+  bossCd = 1.2;
+  bossGuard = 6;
+  bossCracked = false;
+  bossAlive = true;
+  message = "";
+  messageT = 0;
+  readonly fx = new Fx();
+
+  constructor(
+    public stageId: 1 | 2,
+    private audio: AudioBus,
+    private upgrades: AdventureUpgrades,
+  ) {
+    this.stage = stageId === 1 ? stage1() : stage2();
+    this.px = this.stage.spawnX;
+    this.py = this.stage.ground;
+    this.hurtT = 1.2;
+    this.gateOpen = stageId === 1;
+    if (stageId === 2) this.gateOpen = false;
+  }
+
+  update(dt: number, input: Input, viewW: number): AdventureResult {
+    this.time += dt;
+    if (this.fx.hitstop > 0) {
+      this.fx.update(dt);
+      return this.result();
+    }
+    this.fx.update(dt);
+    this.messageT = Math.max(0, this.messageT - dt);
+    this.hurtT = Math.max(0, this.hurtT - dt);
+    this.slashT = Math.max(0, this.slashT - dt);
+    this.bashT = Math.max(0, this.bashT - dt);
+    this.comboWindow = Math.max(0, this.comboWindow - dt);
+    if (this.comboWindow <= 0) this.combo = 0;
+
+    const wantBall = input.ball;
+    if (wantBall && !this.ball) {
+      this.ball = true;
+      this.audio.ball();
+    } else if (!wantBall && this.ball && this.canStand()) {
+      this.ball = false;
+    }
+
+    const speed = (this.ball ? 340 + this.upgrades.roll * 50 : 250) ;
+    const accel = this.ball ? 1600 : 2200;
+    let ax = 0;
+    if (input.left) {
+      ax -= accel;
+      this.facing = -1;
+    }
+    if (input.right) {
+      ax += accel;
+      this.facing = 1;
+    }
+    this.vx += ax * dt;
+    if (!input.left && !input.right) this.vx *= this.onGround ? 0.78 : 0.96;
+    this.vx = Math.max(-speed, Math.min(speed, this.vx));
+
+    if (input.jumpPressed) this.jumpBuf = 0.12;
+    else this.jumpBuf = Math.max(0, this.jumpBuf - dt);
+    if (this.onGround) this.coyote = 0.1;
+    else this.coyote = Math.max(0, this.coyote - dt);
+
+    if (this.jumpBuf > 0 && this.coyote > 0 && !this.ball) {
+      this.vy = -760;
+      this.onGround = false;
+      this.coyote = 0;
+      this.jumpBuf = 0;
+      this.audio.jump();
+    } else if (this.jumpBuf > 0 && this.coyote > 0 && this.ball) {
+      this.vy = -420;
+      this.onGround = false;
+      this.coyote = 0;
+      this.jumpBuf = 0;
+    }
+
+    if (input.slashPressed && this.slashT <= 0 && !this.ball) {
+      this.combo = this.comboWindow > 0 ? (this.combo % 3) + 1 : 1;
+      this.comboWindow = 0.38;
+      this.slashT = 0.16;
+      this.audio.slash();
+      this.trySlash(false);
+    }
+    if (input.bashPressed && this.bashT <= 0 && !this.ball) {
+      this.bashT = 0.18;
+      this.audio.bash();
+      this.trySlash(true);
+    }
+
+    this.vy += 2100 * dt;
+    this.px += this.vx * dt;
+    this.py += this.vy * dt;
+    this.resolveWorld();
+
+    if (Math.abs(this.vx) > 20 && this.onGround) this.walk += dt * (this.ball ? 2 : 1);
+    this.collect();
+    this.updateEnemies(dt);
+    this.updateBoss(dt);
+    this.updateBumpers(dt);
+
+    if (this.py > this.stage.ground + 180) this.kill();
+
+    const targetCam = this.px - viewW * 0.38;
+    this.camX += (targetCam - this.camX) * Math.min(1, dt * 6);
+    this.camX = Math.max(0, Math.min(this.stage.width - viewW, this.camX));
+
+    if (this.px > this.stage.gateX - 20 && this.gateOpen && !this.stage.boss) {
+      this.finished = true;
+    }
+    if (this.stage.boss && this.px > this.stage.gateX && this.bossAlive) {
+      this.gateOpen = false;
+      if (this.px > 2620) this.message = "THE SKELETON KING BLOCKS THE KEEP";
+      this.messageT = 1.2;
+      this.px = Math.min(this.px, 3120);
+    }
+    if (this.stage.boss && !this.bossAlive) this.finished = true;
+
+    return this.result();
+  }
+
+  private result(): AdventureResult {
+    return {
+      done: this.finished,
+      died: this.dead,
+      coins: this.coinsGot,
+      score: this.scoreGot,
+      perk: this.perk,
+    };
+  }
+
+  private body(): Rect {
+    if (this.ball) return { x: this.px - 16, y: this.py - BALL_H, w: 32, h: BALL_H };
+    return { x: this.px - 14, y: this.py - KNIGHT_H, w: 28, h: KNIGHT_H };
+  }
+
+  private canStand(): boolean {
+    const stand = { x: this.px - 14, y: this.py - KNIGHT_H, w: 28, h: KNIGHT_H };
+    for (const p of this.stage.platforms) {
+      if (p.oneWay) continue;
+      if (overlap(stand, p) && p.y + p.h > stand.y + 8 && p.y < this.py - BALL_H) return false;
+    }
+    return true;
+  }
+
+  private resolveWorld(): void {
+    this.onGround = false;
+    const halfW = this.ball ? 16 : 14;
+    const height = this.ball ? BALL_H : KNIGHT_H;
+
+    for (const p of this.stage.platforms) {
+      if (p.oneWay) continue;
+      const b = this.body();
+      if (!overlap(b, p)) continue;
+      const fromLeft = this.px < p.x + p.w / 2;
+      const feetAbove = this.py <= p.y + 8;
+      const headBelow = this.py - height >= p.y + p.h - 8;
+      if (feetAbove && this.vy >= 0) {
+        this.py = p.y;
+        this.vy = 0;
+        this.onGround = true;
+        continue;
+      }
+      if (headBelow && this.vy < 0) {
+        this.py = p.y + p.h + height;
+        this.vy = 0;
+        continue;
+      }
+      if (fromLeft) this.px = p.x - halfW;
+      else this.px = p.x + p.w + halfW;
+      this.vx = 0;
+    }
+
+    for (const p of this.stage.platforms) {
+      if (!p.oneWay) continue;
+      const b = this.body();
+      if (!overlap(b, p)) continue;
+      if (this.vy >= 0 && this.py - this.vy * 0.02 <= p.y + 12) {
+        this.py = p.y;
+        this.vy = 0;
+        this.onGround = true;
+      }
+    }
+
+    for (const r of this.stage.ramps) {
+      if (this.px > r.x && this.px < r.x + r.w && this.py >= r.y - 4 && this.py <= r.y + r.h + 8) {
+        const t = (this.px - r.x) / r.w;
+        const top = r.y + r.h - t * r.h * r.dir;
+        if (this.py >= top - 6) {
+          this.py = top;
+          this.vy = 0;
+          this.onGround = true;
+          if (this.ball) this.vx += 40 * r.dir;
+        }
+      }
+    }
+    this.px = Math.max(20, Math.min(this.stage.width - 20, this.px));
+  }
+
+  private collect(): void {
+    for (const coin of this.stage.coins) {
+      if (coin.taken) continue;
+      if (Math.hypot(coin.x - this.px, coin.y - (this.py - (this.ball ? 18 : 36))) < 28) {
+        coin.taken = true;
+        this.coinsGot += 1;
+        this.scoreGot += 100;
+        this.audio.coin();
+        this.fx.coins(coin.x, coin.y, 5);
+        this.fx.float(coin.x, coin.y - 10, "+1");
+      }
+    }
+    for (const p of this.stage.pickups) {
+      if (p.taken) continue;
+      if (Math.abs(p.x - this.px) < 28 && Math.abs(p.y - (this.py - 20)) < 36) {
+        p.taken = true;
+        if (p.kind === "chest") {
+          this.coinsGot += 8;
+          this.scoreGot += 800;
+          this.audio.skill();
+          this.fx.coins(p.x, p.y, 12);
+          this.fx.float(p.x, p.y - 20, "SECRET CHEST +8");
+          this.message = "SECRET CHEST! +8 COINS";
+          this.messageT = 2;
+        } else {
+          this.perk = p.kind;
+          this.audio.skill();
+          this.fx.burst(p.x, p.y, PAL.cyan, 16, 220);
+          this.fx.float(p.x, p.y - 16, p.kind === "centerPost" ? "CENTER POST" : "2X START");
+          this.message = p.kind === "centerPost" ? "PINBALL PERK: CENTER POST SAVER" : "PINBALL PERK: 2X START MULTIPLIER";
+          this.messageT = 2.2;
+        }
+      }
+    }
+  }
+
+  private trySlash(bash: boolean): void {
+    const reach = bash ? 46 : 52 + this.combo * 4;
+    const dmg = bash ? 1 : 1 + this.upgrades.sword + (this.combo === 3 ? 1 : 0);
+    const hx = this.px + this.facing * 28;
+    const hy = this.py - 36;
+    let hit = false;
+    for (const e of this.stage.enemies) {
+      if (!e.alive) continue;
+      if (Math.abs(e.x - hx) < reach && Math.abs(e.y - 30 - hy) < 40) {
+        if (e.shielded && !bash && this.facing === e.facing * -1) {
+          this.fx.float(e.x, e.y - 70, "BLOCKED");
+          this.audio.hit();
+          continue;
+        }
+        this.hurtEnemy(e, dmg, bash);
+        hit = true;
+      }
+    }
+    if (this.stage.boss && this.bossAlive) {
+      if (Math.abs(this.bossX - hx) < reach + 20 && Math.abs(this.bossY - 50 - hy) < 70) {
+        this.hitBoss(dmg, bash);
+        hit = true;
+      }
+    }
+    if (!this.onGround && this.vy > 40) {
+      // downward bounce-slash
+      for (const e of this.stage.enemies) {
+        if (!e.alive) continue;
+        if (Math.abs(e.x - this.px) < 36 && this.py < e.y && this.py > e.y - 70) {
+          this.hurtEnemy(e, dmg, false);
+          this.vy = -520;
+          hit = true;
+        }
+      }
+    }
+    if (hit) this.fx.punch(7, 0.045);
+  }
+
+  private hurtEnemy(e: Enemy, dmg: number, bash: boolean): void {
+    if (bash) e.shielded = false;
+    e.hp -= dmg;
+    e.vx = this.facing * 180;
+    this.audio.hit();
+    this.fx.burst(e.x, e.y - 30, PAL.cyan, 10, 200);
+    this.scoreGot += 150;
+    if (e.hp <= 0) {
+      e.alive = false;
+      this.scoreGot += 250;
+      this.coinsGot += 1;
+      this.fx.coins(e.x, e.y - 20, 4);
+      this.fx.float(e.x, e.y - 60, "KO");
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    for (const e of this.stage.enemies) {
+      if (!e.alive) continue;
+      e.cooldown -= dt;
+      const dx = this.px - e.x;
+      if (Math.abs(dx) < 260) e.facing = dx > 0 ? 1 : -1;
+      else e.facing = e.x < e.home ? 1 : -1;
+      if (e.telegraph > 0) {
+        e.telegraph -= dt;
+        if (e.telegraph <= 0) {
+          if (Math.abs(this.px - e.x) < 48 && Math.abs(this.py - e.y) < 40 && this.hurtT <= 0) {
+            this.playerHit();
+          }
+          e.cooldown = 1.1;
+        }
+      } else if (Math.abs(dx) < 54 && e.cooldown <= 0) {
+        e.telegraph = 0.38;
+      } else {
+        e.x += e.facing * e.vx * dt * (Math.abs(dx) < 260 ? 1.15 : 0.6);
+      }
+      if (this.ball && Math.abs(this.px - e.x) < 30 && Math.abs(this.py - e.y) < 28 && Math.abs(this.vx) > 120) {
+        e.shielded = false;
+        this.hurtEnemy(e, 2, true);
+        this.vx *= 0.92;
+        this.fx.punch(9, 0.05);
+      } else if (!this.ball && Math.abs(this.px - e.x) < 26 && Math.abs(this.py - e.y) < 30 && this.hurtT <= 0 && e.telegraph <= 0) {
+        this.playerHit();
+      } else if (this.ball && Math.abs(this.px - e.x) < 30 && Math.abs(this.py - e.y) < 28 && this.hurtT <= 0) {
+        e.shielded = false;
+        this.hurtEnemy(e, 1, true);
+      }
+    }
+  }
+
+  private updateBoss(dt: number): void {
+    if (!this.stage.boss || !this.bossAlive) return;
+    this.bossCd -= dt;
+    const dx = this.px - this.bossX;
+    this.bossFacing = dx > 0 ? 1 : -1;
+    if (this.bossTele > 0) {
+      this.bossTele -= dt;
+      if (this.bossTele <= 0) {
+        if (Math.abs(this.px - this.bossX) < 90 && Math.abs(this.py - this.bossY) < 50 && this.hurtT <= 0) {
+          this.playerHit();
+        }
+        this.bossCd = this.bossCracked ? 0.7 : 1.15;
+        this.fx.punch(10, 0.04);
+      }
+    } else if (Math.abs(dx) < 110 && this.bossCd <= 0) {
+      this.bossTele = 0.5;
+    } else {
+      this.bossX += this.bossFacing * (this.bossCracked ? 50 : 80) * dt;
+      this.bossX = Math.max(2680, Math.min(3120, this.bossX));
+    }
+    if (this.ball && Math.abs(this.px - this.bossX) < 50 && Math.abs(this.py - this.bossY) < 40 && Math.abs(this.vx) > 140) {
+      this.hitBoss(2, true);
+      this.vx *= -0.4;
+    }
+  }
+
+  private hitBoss(dmg: number, bash: boolean): void {
+    if (!this.bossCracked && !bash && this.bossGuard > 0) {
+      this.bossGuard -= 1;
+      this.fx.float(this.bossX, this.bossY - 110, "GUARD");
+      this.audio.hit();
+      if (this.bossGuard <= 0) {
+        this.bossCracked = true;
+        this.audio.shatter();
+        this.fx.burst(this.bossX, this.bossY - 50, PAL.cyan, 22, 260, "shard");
+        this.message = "ARMOR CRACKED! KEEP SLASHING";
+        this.messageT = 2;
+      }
+      return;
+    }
+    this.bossHp -= dmg + (this.bossCracked ? 1 : 0);
+    this.audio.hit();
+    this.fx.burst(this.bossX, this.bossY - 50, PAL.gold, 12, 220);
+    this.fx.punch(8, 0.05);
+    if (this.bossHp <= 0) {
+      this.bossAlive = false;
+      this.audio.shatter();
+      this.fx.burst(this.bossX, this.bossY - 40, PAL.cyan, 30, 300);
+      this.message = "THE KING STAGGERS — PINBALL FINISHER!";
+      this.messageT = 2;
+      this.scoreGot += 3000;
+    }
+  }
+
+  private updateBumpers(dt: number): void {
+    for (const b of this.stage.bumpers) {
+      b.flash = Math.max(0, b.flash - dt);
+      const cy = this.py - (this.ball ? 18 : 28);
+      const dx = this.px - b.x;
+      const dy = cy - b.y;
+      const d = Math.hypot(dx, dy);
+      if (d < b.r + 16) {
+        const nx = dx / (d || 1);
+        const ny = dy / (d || 1);
+        this.px += nx * 8;
+        this.vx = nx * (this.ball ? 380 : 260);
+        this.vy = ny * 260 - 180;
+        b.flash = 0.15;
+        this.audio.bumper();
+        this.fx.burst(b.x, b.y, PAL.gold, 8, 180);
+        this.scoreGot += 50;
+      }
+    }
+  }
+
+  private playerHit(): void {
+    this.hurtT = 1.1;
+    this.vx = -this.facing * 220;
+    this.vy = -280;
+    this.audio.hurt();
+    this.fx.punch(12, 0.06);
+    this.dead = true;
+  }
+
+  private kill(): void {
+    this.dead = true;
+    this.audio.hurt();
+  }
+
+  draw(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    const scale = viewH / VIEW_H;
+    ctx.save();
+    const shakeX = (Math.random() - 0.5) * this.fx.shake;
+    const shakeY = (Math.random() - 0.5) * this.fx.shake;
+    ctx.translate(shakeX, shakeY);
+    ctx.scale(scale, scale);
+    const vw = viewW / scale;
+    const vh = VIEW_H;
+
+    drawSky(ctx, vw + 40, vh, this.time);
+    drawCastleSilhouette(ctx, vw, 318, this.camX * 0.18, true);
+    drawCastleSilhouette(ctx, vw, 348, this.camX * 0.38, false);
+
+    ctx.save();
+    ctx.translate(-this.camX, 0);
+
+    // Castle curtain wall behind the rampart walkway.
+    ctx.fillStyle = PAL.stoneMid;
+    ctx.fillRect(-40, 300, this.stage.width + 80, this.stage.ground - 300);
+    ctx.fillStyle = PAL.stoneDark;
+    ctx.fillRect(-40, 300, this.stage.width + 80, 16);
+    for (let x = 0; x < this.stage.width; x += 46) {
+      ctx.fillStyle = PAL.stone;
+      ctx.fillRect(x, 286, 28, 22);
+      inkStroke(ctx, x, 286, 28, 22);
+    }
+
+    for (let x = 80; x < this.stage.width; x += 280) {
+      drawBanner(ctx, x, 318, 86, this.time);
+      drawTorch(ctx, x + 70, 360, this.time);
+      drawIvy(ctx, x + 150, this.stage.ground - 70, 64);
+    }
+
+    for (const p of this.stage.platforms) {
+      if (p.y >= this.stage.ground) {
+        drawStoneBlock(ctx, p.x, p.y - 10, p.w, Math.max(48, vh - p.y + 28));
+        ctx.fillStyle = PAL.stoneLite;
+        ctx.fillRect(p.x, p.y - 10, p.w, 10);
+      } else {
+        drawStoneBlock(ctx, p.x, p.y, p.w, p.h);
+      }
+    }
+
+    for (const t of this.stage.tunnels) {
+      ctx.fillStyle = "rgba(20,12,8,0.35)";
+      ctx.fillRect(t.x + 4, t.y, t.w - 8, t.h);
+      comicText(ctx, "BALL-UP", t.x + t.w / 2, t.y - 16, 12, PAL.cyan, "center");
+    }
+
+    for (const r of this.stage.ramps) {
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y + r.h);
+      ctx.lineTo(r.x + r.w, r.y);
+      ctx.lineTo(r.x + r.w, r.y + r.h);
+      ctx.closePath();
+      ctx.fillStyle = PAL.stoneMid;
+      ctx.fill();
+      ctx.strokeStyle = PAL.ink;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    for (const b of this.stage.bumpers) drawBumperMini(ctx, b.x, b.y, b.r, b.flash);
+
+    for (const coin of this.stage.coins) {
+      if (!coin.taken) drawCoin(ctx, coin.x, coin.y, 10, this.time);
+    }
+    for (const p of this.stage.pickups) {
+      if (p.taken) continue;
+      if (p.kind === "chest") drawChest(ctx, p.x, p.y, false);
+      else {
+        drawCoin(ctx, p.x, p.y, 14, this.time);
+        comicText(ctx, "PERK", p.x, p.y - 22, 11, PAL.cyan, "center");
+      }
+    }
+
+    for (const e of this.stage.enemies) {
+      if (!e.alive) continue;
+      const eh = e.kind === "goblin" ? 58 : 64;
+      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, this.time, e.telegraph);
+      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, this.time, e.shielded, e.telegraph);
+    }
+
+    if (this.stage.boss && this.bossAlive) {
+      drawSkeletonKing(ctx, this.bossX, this.bossY, 118, this.bossFacing, this.time, this.bossTele, this.bossCracked);
+      ctx.fillStyle = "#1a120c";
+      ctx.fillRect(this.bossX - 50, this.bossY - 140, 100, 10);
+      ctx.fillStyle = PAL.crimson;
+      ctx.fillRect(this.bossX - 50, this.bossY - 140, 100 * Math.max(0, this.bossHp / this.bossMax), 10);
+    }
+
+    drawGate(ctx, this.stage.gateX, this.stage.ground, 120, this.gateOpen || this.stage.boss, this.time);
+
+    drawKnight(ctx, this.px, this.py, KNIGHT_H, this.facing, this.time, {
+      ball: this.ball,
+      walk: this.walk,
+      slash: this.slashT / 0.16,
+      bash: this.bashT,
+      hurt: this.hurtT > 0,
+      air: !this.onGround,
+    });
+
+    if (this.ball) {
+      ctx.strokeStyle = "rgba(62,240,255,0.7)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(this.px - this.facing * 10, this.py - 18);
+      ctx.lineTo(this.px - this.facing * 46, this.py - 18);
+      ctx.stroke();
+    }
+
+    this.fx.draw(ctx);
+    ctx.restore();
+
+    if (vw > 520) comicText(ctx, this.stage.name, 16, 22, 16, PAL.goldLite, "left");
+    if (this.messageT > 0) comicText(ctx, this.message, vw / 2, 70, 18, PAL.cyanLite, "center");
+    if (this.fx.flash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${this.fx.flash * 0.35})`;
+      ctx.fillRect(0, 0, vw, vh);
+    }
+    ctx.restore();
+  }
+}
+
+function overlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function inkStroke(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  ink(ctx, 2);
+  ctx.strokeRect(x, y, w, h);
+}

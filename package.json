@@ -1,0 +1,17 @@
+{
+  "name": "pinball-knight",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinball Knight — comic cel-shaded arcade adventure and pinball prototype",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}
