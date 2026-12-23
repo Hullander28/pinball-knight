@@ -40,8 +40,15 @@ interface ContentBox {
   h: number;
 }
 
+interface KnightMetric {
+  visorToFoot: number;
+  footY: number;
+  midX: number;
+}
+
 const images = new Map<AssetName, HTMLImageElement>();
 const boxes = new Map<AssetName, ContentBox>();
+const knightMetrics = new Map<AssetName, KnightMetric>();
 let stonePattern: CanvasPattern | null = null;
 let woodPattern: CanvasPattern | null = null;
 let ready = false;
@@ -83,6 +90,9 @@ export async function loadAssets(
       const img = await loadImage(name);
       images.set(name, img);
       boxes.set(name, measureContent(img));
+      if (name.startsWith("knight_") && name !== "knight_ball.png") {
+        knightMetrics.set(name, measureKnight(img));
+      }
       loaded += 1;
       onProgress?.(loaded, total);
     }),
@@ -131,6 +141,8 @@ export function drawSprite(
     scaleY?: number;
     alpha?: number;
     scaleRef?: AssetName;
+    fitContentHeight?: boolean;
+    lockKnightBody?: boolean;
     flash?: number;
   } = {},
 ): void {
@@ -143,15 +155,29 @@ export function drawSprite(
   if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
   if (opts.flash && opts.flash > 0) ctx.filter = `brightness(${1 + opts.flash * 6})`;
 
-  if (opts.scaleRef && opts.anchor !== "center") {
-    const ref = contentBox(opts.scaleRef);
+  if (opts.lockKnightBody) {
     const box = contentBox(name);
-    const scale = (height / Math.max(1, ref.h)) * (opts.scaleY ?? 1);
+    const idle = knightMetric("knight_run.png");
+    const metric = knightMetric(name);
+    const idleBody = Math.max(1, contentBox("knight_run.png").h);
+    const targetVisorToFoot = height * (idle.visorToFoot / idleBody);
+    const scale = (targetVisorToFoot / Math.max(1, metric.visorToFoot)) * (opts.scaleY ?? 1);
     const dw = size.w * scale * (opts.scaleX ?? 1);
     const dh = size.h * scale;
+    const contentMidX = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
+    const contentBottom = metric.footY * scale;
+    ctx.drawImage(source, -contentMidX, -contentBottom, dw, dh);
+  } else if (opts.fitContentHeight || (opts.scaleRef && opts.anchor !== "center")) {
+    const box = contentBox(name);
+    const refH = opts.fitContentHeight ? box.h : contentBox(opts.scaleRef!).h;
+    const scale = (height / Math.max(1, refH)) * (opts.scaleY ?? 1);
+    const dw = size.w * scale * (opts.scaleX ?? 1);
+    const dh = size.h * scale;
+    const contentMidX = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
+    const contentMidY = (box.y + box.h / 2) * scale;
     const contentBottom = (box.y + box.h) * scale;
-    const contentMid = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
-    ctx.drawImage(source, -contentMid, -contentBottom, dw, dh);
+    if (opts.anchor === "center") ctx.drawImage(source, -contentMidX, -contentMidY, dw, dh);
+    else ctx.drawImage(source, -contentMidX, -contentBottom, dw, dh);
   } else {
     const aspect = size.w / size.h;
     const h = height * (opts.scaleY ?? 1);
@@ -174,6 +200,17 @@ function sourceSize(source: CanvasImageSource): { w: number; h: number } {
 
 function contentBox(name: AssetName): ContentBox {
   return boxes.get(name) ?? { x: 0, y: 0, w: image(name).naturalWidth, h: image(name).naturalHeight };
+}
+
+function knightMetric(name: AssetName): KnightMetric {
+  const cached = knightMetrics.get(name);
+  if (cached) return cached;
+  const box = contentBox(name);
+  return {
+    visorToFoot: Math.max(1, box.h * 0.58),
+    footY: box.y + box.h,
+    midX: box.x + box.w / 2,
+  };
 }
 
 function measureContent(img: HTMLImageElement): ContentBox {
@@ -199,6 +236,42 @@ function measureContent(img: HTMLImageElement): ContentBox {
   }
   if (maxX < minX) return { x: 0, y: 0, w: canvas.width, h: canvas.height };
   return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+function measureKnight(img: HTMLImageElement): KnightMetric {
+  const box = measureContent(img);
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return { visorToFoot: Math.max(1, box.h * 0.58), footY: box.y + box.h, midX: box.x + box.w / 2 };
+  }
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let visorSum = 0;
+  let visorCount = 0;
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      const i = (y * canvas.width + x) * 4;
+      const a = data[i + 3];
+      if (a < 48) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      if (b > 140 && g > 140 && r < 120 && b > r + 40) {
+        visorSum += y;
+        visorCount += 1;
+      }
+    }
+  }
+  const footY = box.y + box.h;
+  const visorY = visorCount > 0 ? visorSum / visorCount : box.y + box.h * 0.42;
+  return {
+    visorToFoot: Math.max(1, footY - visorY),
+    footY,
+    midX: box.x + box.w / 2,
+  };
 }
 
 export function drawCover(

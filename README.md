@@ -29,6 +29,6 @@ The title screen also has **HIGH SCORES** and **ARMOR**. Clear worlds to unlock 
 
 ## Proportions
 
-- The on-foot camera is zoomed 30%, so the standing knight reads at about 15% of viewport height.
+- The on-foot camera zooms in on phones (about 2.2x on narrow portrait, 1.5x on desktop and landscape) so the knight stays large and readable.
 - Ball-Up shrinks to about half standing height so low tunnels are roll-only.
 - Pinball ball diameter is about 4.5% of playfield width.

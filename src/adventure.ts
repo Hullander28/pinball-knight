@@ -26,8 +26,14 @@ import { Input } from "./input";
 export const KNIGHT_H = 72;
 export const BALL_H = 36;
 export const VIEW_H = KNIGHT_H / 0.115;
-export const ADVENTURE_ZOOM = 1.3;
+export const ADVENTURE_ZOOM = 1.5;
 export const SLASH_DUR = 0.34;
+
+export function adventureZoom(viewW: number, viewH: number): number {
+  if (viewW < 520 && viewH >= viewW) return 2.2;
+  if (viewH >= viewW) return 2.0;
+  return 1.5;
+}
 
 export interface AdventureResult {
   done: boolean;
@@ -451,7 +457,7 @@ export class AdventureMode {
     this.px = this.stage.spawnX;
     this.py = this.stage.ground;
     this.camX = Math.max(0, this.px - 180);
-    this.camY = Math.max(0, Math.min(VIEW_H - VIEW_H / ADVENTURE_ZOOM, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.78));
+    this.camY = Math.max(0, Math.min(VIEW_H - VIEW_H / ADVENTURE_ZOOM, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.7));
     this.hurtT = 1.2;
     this.gateOpen = false;
     this.bossX = this.stage.gateX - 180;
@@ -465,6 +471,7 @@ export class AdventureMode {
       return this.result();
     }
     this.fx.update(dt);
+    for (const prop of this.stage.props) prop.flash = Math.max(0, prop.flash - dt);
     this.messageT = Math.max(0, this.messageT - dt);
     this.hurtT = Math.max(0, this.hurtT - dt);
     this.slashT = Math.max(0, this.slashT - dt);
@@ -559,16 +566,22 @@ export class AdventureMode {
 
     if (this.py > this.stage.ground + 180) this.kill();
 
-    const lookAhead = this.facing * Math.min(96, viewW * 0.14);
-    const targetCamX = this.px + lookAhead - viewW * 0.42;
-    const targetCamY = this.py - viewH * 0.78;
-    const follow = Math.min(1, dt * 7);
+    const portrait = viewH > viewW * 0.92;
+    const lookAhead = this.facing * Math.min(portrait ? 28 : 72, viewW * 0.1);
+    const targetCamX = this.px + lookAhead - viewW * (portrait ? 0.5 : 0.42);
+    const frameFrac = portrait ? 0.5 : 0.44;
+    const targetCamY = this.py - viewH * frameFrac;
+    const follow = Math.min(1, dt * 10);
     this.camX += (targetCamX - this.camX) * follow;
     this.camY += (targetCamY - this.camY) * follow;
     const maxCamX = Math.max(0, this.stage.width - viewW);
-    const maxCamY = Math.max(0, VIEW_H - viewH);
+    const worldH = Math.max(VIEW_H, this.stage.ground + viewH * (1 - frameFrac) + 56);
+    const maxCamY = Math.max(0, worldH - viewH);
     this.camX = Math.max(0, Math.min(maxCamX, this.camX));
     this.camY = Math.max(0, Math.min(maxCamY, this.camY));
+    const margin = Math.min(portrait ? 46 : 56, viewW * 0.34);
+    this.camX = Math.max(this.px - (viewW - margin), Math.min(this.px - margin, this.camX));
+    this.camX = Math.max(0, Math.min(maxCamX, this.camX));
 
     if (this.px > this.stage.gateX - 20 && this.gateOpen && !this.stage.boss) {
       this.finished = true;
@@ -607,6 +620,9 @@ export class AdventureMode {
     for (const p of this.stage.platforms) {
       if (p.oneWay) continue;
       if (overlap(stand, p) && p.y + p.h > stand.y + 8 && p.y < this.py - BALL_H) return false;
+    }
+    for (const tunnel of this.stage.tunnels) {
+      if (overlap(stand, tunnel)) return false;
     }
     return true;
   }
@@ -663,6 +679,29 @@ export class AdventureMode {
       }
     }
     this.px = Math.max(20, Math.min(this.stage.width - 20, this.px));
+    this.unstick();
+  }
+
+  private unstick(): void {
+    const body = this.body();
+    for (const p of this.stage.platforms) {
+      if (p.oneWay || !overlap(body, p)) continue;
+      const pushLeft = body.x + body.w - p.x;
+      const pushRight = p.x + p.w - body.x;
+      const pushUp = body.y + body.h - p.y;
+      const smallest = Math.min(pushLeft, pushRight, pushUp);
+      if (smallest === pushUp && this.vy >= 0) {
+        this.py = p.y;
+        this.vy = 0;
+        this.onGround = true;
+      } else if (smallest === pushLeft) {
+        this.px -= pushLeft + 0.5;
+        this.vx = Math.min(0, this.vx);
+      } else if (smallest === pushRight) {
+        this.px += pushRight + 0.5;
+        this.vx = Math.max(0, this.vx);
+      }
+    }
   }
 
   private collect(): void {
@@ -734,11 +773,10 @@ export class AdventureMode {
     const reach = fromSlash ? 54 : 28;
     for (const prop of this.stage.props) {
       if (prop.broken) continue;
-      prop.flash = Math.max(0, prop.flash - 0.02);
       const dx = Math.abs(prop.x - this.px);
       const dy = Math.abs(prop.y - this.py);
-      const slashHit = fromSlash && dx < reach + 10 && dy < 46 && (prop.x - this.px) * this.facing > -12;
-      const rollHit = !fromSlash && this.ball && dx < 30 && dy < 28 && Math.abs(this.vx) > 120;
+      const slashHit = fromSlash && dx < reach + 12 && dy < 50 && (prop.x - this.px) * this.facing > -14;
+      const rollHit = !fromSlash && this.ball && dx < 32 && dy < 30 && Math.abs(this.vx) > 110;
       if (!slashHit && !rollHit) continue;
       prop.hp -= fromSlash ? 1 : 1;
       prop.flash = 0.16;
@@ -801,7 +839,7 @@ export class AdventureMode {
     let hit = false;
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
-      if (Math.abs(e.x - hx) < reach && Math.abs(e.y - 30 - hy) < 40) {
+      if (Math.abs(e.x - hx) < reach + 4 && Math.abs(e.y - 28 - hy) < 44) {
         if (e.shielded && !bash && this.facing === e.facing * -1) {
           this.fx.float(e.x, e.y - 70, "BLOCKED");
           this.audio.hit();
@@ -836,6 +874,13 @@ export class AdventureMode {
     }
   }
 
+  private overlapsEnemy(e: Enemy, halfW: number, halfH: number): boolean {
+    const body = this.body();
+    const box = { x: e.x - 16, y: e.y - 56, w: 32, h: 56 };
+    const reach = { x: this.px - halfW, y: this.py - halfH, w: halfW * 2, h: halfH };
+    return overlap(body, box) || overlap(reach, box);
+  }
+
   private hurtEnemy(e: Enemy, dmg: number, bash: boolean): void {
     if (bash) e.shielded = false;
     e.hp -= dmg;
@@ -864,7 +909,7 @@ export class AdventureMode {
       if (e.telegraph > 0) {
         e.telegraph -= dt;
         if (e.telegraph <= 0) {
-          if (Math.abs(this.px - e.x) < 48 && Math.abs(this.py - e.y) < 40 && this.hurtT <= 0) {
+          if (this.overlapsEnemy(e, 50, 44) && this.hurtT <= 0) {
             this.playerHit();
           }
           e.cooldown = 1.1;
@@ -874,14 +919,14 @@ export class AdventureMode {
       } else {
         e.x += e.facing * e.vx * dt * (Math.abs(dx) < 260 ? 1.15 : 0.6);
       }
-      if (this.ball && Math.abs(this.px - e.x) < 30 && Math.abs(this.py - e.y) < 28 && Math.abs(this.vx) > 120) {
+      if (this.ball && this.overlapsEnemy(e, 32, 30) && Math.abs(this.vx) > 120) {
         e.shielded = false;
         this.hurtEnemy(e, 2, true);
         this.vx *= 0.92;
         this.fx.punch(9, 0.05);
-      } else if (!this.ball && Math.abs(this.px - e.x) < 26 && Math.abs(this.py - e.y) < 30 && this.hurtT <= 0 && e.telegraph <= 0) {
+      } else if (!this.ball && this.overlapsEnemy(e, 28, 34) && this.hurtT <= 0 && e.telegraph <= 0) {
         this.playerHit();
-      } else if (this.ball && Math.abs(this.px - e.x) < 30 && Math.abs(this.py - e.y) < 28 && this.hurtT <= 0) {
+      } else if (this.ball && this.overlapsEnemy(e, 32, 30) && this.hurtT <= 0) {
         e.shielded = false;
         this.hurtEnemy(e, 1, true);
       }
@@ -986,11 +1031,9 @@ export class AdventureMode {
   }
 
   draw(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
-    const scale = (viewH / VIEW_H) * ADVENTURE_ZOOM;
+    const scale = (viewH / VIEW_H) * adventureZoom(viewW, viewH);
     ctx.save();
-    const shakeX = (Math.random() - 0.5) * this.fx.shake;
-    const shakeY = (Math.random() - 0.5) * this.fx.shake;
-    ctx.translate(shakeX, shakeY);
+    ctx.translate(this.fx.shakeX, this.fx.shakeY);
     ctx.scale(scale, scale);
     const vw = viewW / scale;
     const vh = viewH / scale;
@@ -1004,7 +1047,7 @@ export class AdventureMode {
 
     for (const p of this.stage.platforms) {
       const y = p.y >= this.stage.ground ? p.y - 8 : p.y;
-      const h = p.y >= this.stage.ground ? Math.max(96, VIEW_H - p.y + 80) : Math.max(p.oneWay ? 16 : p.h, p.h);
+      const h = p.y >= this.stage.ground ? Math.max(96, this.camY + vh - p.y + 48, VIEW_H - p.y + 80) : Math.max(p.oneWay ? 16 : p.h, p.h);
       if (this.world === 1) {
         if (p.y >= this.stage.ground) drawStoneBlock(ctx, p.x, y, p.w, h);
         else if (p.oneWay) drawWoodBlock(ctx, p.x, y, p.w, h);
@@ -1021,7 +1064,6 @@ export class AdventureMode {
         drawWorldBlock(ctx, this.world, t.x, t.y - 4, 16, t.h + 4);
         drawWorldBlock(ctx, this.world, t.x + t.w - 16, t.y - 4, 16, t.h + 4);
       }
-      comicText(ctx, this.world === 2 ? "HEAT TUNNEL" : "BALL-UP", t.x + t.w / 2, t.y - 28, 12, PAL.cyan, "center");
     }
 
     for (const r of this.stage.ramps) {
@@ -1067,7 +1109,6 @@ export class AdventureMode {
       if (p.kind === "chest") drawChest(ctx, p.x, p.y, false);
       else {
         drawCoin(ctx, p.x, p.y, 14, this.time);
-        comicText(ctx, "PERK", p.x, p.y - 22, 11, PAL.cyan, "center");
       }
     }
 
@@ -1110,17 +1151,42 @@ export class AdventureMode {
           : null,
     });
 
-    this.fx.draw(ctx);
+    this.fx.draw(ctx, 1 / Math.max(0.4, scale));
     ctx.restore();
 
-    if (vw > 520) comicText(ctx, this.stage.name, vw / 2, 78, 16, PAL.goldLite, "center");
-    for (let i = 0; i < this.maxHearts; i++) drawHeart(ctx, 28 + i * 22, 36, i < this.hearts);
-    if (this.messageT > 0) comicText(ctx, this.message, vw / 2, 104, 18, PAL.cyanLite, "center");
     if (this.fx.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${this.fx.flash * 0.35})`;
       ctx.fillRect(0, 0, vw, vh);
     }
     ctx.restore();
+
+    const hud = viewH < 520 ? 46 : 54;
+    for (let i = 0; i < this.maxHearts; i++) drawHeart(ctx, 18 + i * 22, hud + 18, i < this.hearts);
+    if (viewW > 520) comicText(ctx, this.stage.name, viewW / 2, hud + 20, 16, PAL.goldLite, "center");
+    if (this.messageT > 0) comicText(ctx, this.message, viewW / 2, hud + (viewW > 520 ? 44 : 42), viewW < 520 ? 14 : 18, PAL.cyanLite, "center");
+
+    const titleBand = viewW > 520 ? hud + 38 : hud + 28;
+    const controlBand = viewH - (viewH < 520 ? 92 : 168);
+    for (const t of this.stage.tunnels) {
+      const tunnelVisible =
+        t.x + t.w > this.camX - 12 &&
+        t.x < this.camX + vw + 12 &&
+        t.y + t.h > this.camY - 24 &&
+        t.y < this.camY + vh + 12;
+      if (!tunnelVisible) continue;
+      const tunnelLabel = this.world === 2 ? "HEAT TUNNEL" : "BALL-UP";
+      const sx = (t.x + t.w / 2 - this.camX) * scale;
+      const sy = (t.y - 18 - this.camY) * scale;
+      if (sy > titleBand && sy < controlBand) {
+        comicText(ctx, tunnelLabel, Math.max(48, Math.min(viewW - 48, sx)), sy, viewW < 520 ? 13 : 14, PAL.cyan, "center");
+      }
+    }
+    for (const p of this.stage.pickups) {
+      if (p.taken || p.kind === "chest") continue;
+      const sx = (p.x - this.camX) * scale;
+      const sy = (p.y - 28 - this.camY) * scale;
+      if (sy > titleBand && sy < controlBand) comicText(ctx, "PERK", sx, sy, 12, PAL.cyan, "center");
+    }
   }
 }
 

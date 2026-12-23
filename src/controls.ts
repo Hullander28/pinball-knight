@@ -57,26 +57,134 @@ export const DEFAULT_KEYS: Record<KeyAction, string[]> = {
   nudge: ["ArrowUp", "KeyW", "KeyN", "ShiftRight"],
 };
 
+const LEGACY_ADVENTURE: Record<string, ButtonPos> = {
+  left: { x: 13, y: 86 },
+  right: { x: 34, y: 86 },
+  jump: { x: 68, y: 68 },
+  slash: { x: 88, y: 72 },
+  ball: { x: 68, y: 88 },
+  bash: { x: 88, y: 88 },
+};
+
+const PREV_ADVENTURE: Record<string, ButtonPos> = {
+  left: { x: 12, y: 91 },
+  right: { x: 32, y: 91 },
+  jump: { x: 66, y: 76 },
+  slash: { x: 86, y: 91 },
+  ball: { x: 54, y: 91 },
+  bash: { x: 86, y: 76 },
+};
+
+const LEGACY_PINBALL: Record<string, ButtonPos> = {
+  flipL: { x: 14, y: 84 },
+  flipR: { x: 86, y: 84 },
+  plunger: { x: 86, y: 66 },
+  nudge: { x: 14, y: 66 },
+};
+
 export function defaultAdventureButtons(leftHanded: boolean): Record<string, ButtonPos> {
   const buttons: Record<string, ButtonPos> = {
-    left: { x: 13, y: 86 },
-    right: { x: 34, y: 86 },
-    jump: { x: 68, y: 68 },
-    slash: { x: 88, y: 72 },
-    ball: { x: 68, y: 88 },
-    bash: { x: 88, y: 88 },
+    left: { x: 11, y: 91 },
+    right: { x: 32, y: 91 },
+    jump: { x: 68, y: 82 },
+    slash: { x: 86, y: 91 },
+    ball: { x: 60, y: 91 },
+    bash: { x: 88, y: 82 },
   };
   return leftHanded ? mirrorButtons(buttons) : buttons;
 }
 
 export function defaultPinballButtons(leftHanded: boolean): Record<string, ButtonPos> {
   const buttons: Record<string, ButtonPos> = {
-    flipL: { x: 14, y: 84 },
-    flipR: { x: 86, y: 84 },
-    plunger: { x: 86, y: 66 },
-    nudge: { x: 14, y: 66 },
+    flipL: { x: 16, y: 91 },
+    flipR: { x: 84, y: 91 },
+    plunger: { x: 64, y: 81 },
+    nudge: { x: 36, y: 81 },
   };
   return leftHanded ? mirrorButtons(buttons) : buttons;
+}
+
+export function viewportAdventureButtons(
+  leftHanded: boolean,
+  viewW: number,
+  viewH: number,
+): Record<string, ButtonPos> {
+  const landscape = viewW > viewH && viewH < 520;
+  const buttons: Record<string, ButtonPos> = landscape
+    ? {
+        left: { x: 8, y: 88 },
+        right: { x: 20, y: 88 },
+        jump: { x: 74, y: 72 },
+        slash: { x: 90, y: 88 },
+        ball: { x: 62, y: 88 },
+        bash: { x: 90, y: 72 },
+      }
+    : viewW >= 900
+      ? {
+          left: { x: 8, y: 92 },
+          right: { x: 18, y: 92 },
+          jump: { x: 78, y: 80 },
+          slash: { x: 90, y: 92 },
+          ball: { x: 68, y: 92 },
+          bash: { x: 90, y: 80 },
+        }
+      : defaultAdventureButtons(false);
+  return leftHanded ? mirrorButtons(buttons) : buttons;
+}
+
+export function viewportPinballButtons(
+  leftHanded: boolean,
+  viewW: number,
+  viewH: number,
+): Record<string, ButtonPos> {
+  const portraitDeck = viewH >= viewW && viewW < 700;
+  const landscape = viewW > viewH;
+  const buttons: Record<string, ButtonPos> = portraitDeck
+    ? defaultPinballButtons(false)
+    : landscape
+      ? {
+          flipL: { x: 8, y: 78 },
+          flipR: { x: 92, y: 78 },
+          plunger: { x: 92, y: 56 },
+          nudge: { x: 8, y: 56 },
+        }
+      : {
+          flipL: { x: 10, y: 84 },
+          flipR: { x: 90, y: 84 },
+          plunger: { x: 90, y: 66 },
+          nudge: { x: 10, y: 66 },
+        };
+  return leftHanded ? mirrorButtons(buttons) : buttons;
+}
+
+export function isStockLayout(
+  buttons: Record<string, ButtonPos>,
+  layout: TouchLayout,
+  leftHanded: boolean,
+): boolean {
+  const current = layout === "adventure" ? defaultAdventureButtons(leftHanded) : defaultPinballButtons(leftHanded);
+  const legacy = leftHanded
+    ? mirrorButtons(layout === "adventure" ? LEGACY_ADVENTURE : LEGACY_PINBALL)
+    : layout === "adventure"
+      ? LEGACY_ADVENTURE
+      : LEGACY_PINBALL;
+  const previous = layout === "adventure"
+    ? (leftHanded ? mirrorButtons(PREV_ADVENTURE) : PREV_ADVENTURE)
+    : null;
+  return sameButtons(buttons, current) || sameButtons(buttons, legacy) || (previous ? sameButtons(buttons, previous) : false);
+}
+
+export function playButtons(
+  settings: ControlSettings,
+  layout: TouchLayout,
+  viewW: number,
+  viewH: number,
+): Record<string, ButtonPos> {
+  const saved = settings[layout];
+  if (!isStockLayout(saved, layout, settings.leftHanded)) return saved;
+  return layout === "adventure"
+    ? viewportAdventureButtons(settings.leftHanded, viewW, viewH)
+    : viewportPinballButtons(settings.leftHanded, viewW, viewH);
 }
 
 export function mirrorButtons(buttons: Record<string, ButtonPos>): Record<string, ButtonPos> {
@@ -102,7 +210,14 @@ export function loadSettings(): ControlSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<ControlSettings>;
-    return normalizeSettings(parsed, fallback);
+    const next = normalizeSettings(parsed, fallback);
+    if (isStockLayout(next.adventure, "adventure", next.leftHanded)) {
+      next.adventure = defaultAdventureButtons(next.leftHanded);
+    }
+    if (isStockLayout(next.pinball, "pinball", next.leftHanded)) {
+      next.pinball = defaultPinballButtons(next.leftHanded);
+    }
+    return next;
   } catch {
     return fallback;
   }
@@ -180,6 +295,17 @@ function normalizeKeys(
     }
   }
   return next;
+}
+
+function sameButtons(a: Record<string, ButtonPos>, b: Record<string, ButtonPos>): boolean {
+  const ids = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const id of ids) {
+    const left = a[id];
+    const right = b[id];
+    if (!left || !right) return false;
+    if (Math.abs(left.x - right.x) > 0.6 || Math.abs(left.y - right.y) > 0.6) return false;
+  }
+  return true;
 }
 
 function clamp(value: number, min: number, max: number): number {

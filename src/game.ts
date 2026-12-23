@@ -1,11 +1,11 @@
 import { AudioBus, type MusicTrack } from "./audio";
-import { ADVENTURE_ZOOM, AdventureMode, BALL_H, KNIGHT_H, VIEW_H } from "./adventure";
+import { adventureZoom, AdventureMode, BALL_H, KNIGHT_H, VIEW_H } from "./adventure";
 import { ArcadeUi } from "./arcadeUi";
 import { assetsReady, setKnightSource } from "./assets";
 import { ControlsUi } from "./controlsUi";
-import { PAL, comicText, drawKnight, drawRampartBackdrop, drawSprite, slashPhase } from "./draw";
+import { PAL, comicText, comicTextFit, drawKnight, drawRampartBackdrop, drawSprite, slashPhase } from "./draw";
 import { Input } from "./input";
-import { BALL_DIAMETER, PinballMode, TABLE_W } from "./pinball";
+import { BALL_DIAMETER, PinballMode, TABLE_W, hudBarHeight, safeInsets } from "./pinball";
 import { cleanInitials, gradeRun, insertScore, loadScores, qualifies, type RankGrade } from "./scores";
 import { currentSkin, knightImage, loadSkins, skinDef, unlockSkinForWorld } from "./skins";
 
@@ -122,6 +122,8 @@ export class Game {
     window.addEventListener("keydown", unlock);
     canvas.addEventListener("pointerdown", (e) => this.input.handleCanvasPointer(e, canvas, true));
     canvas.addEventListener("pointerup", (e) => this.input.handleCanvasPointer(e, canvas, false));
+    canvas.addEventListener("pointercancel", (e) => this.input.handleCanvasPointer(e, canvas, false));
+    canvas.addEventListener("lostpointercapture", (e) => this.input.handleCanvasPointer(e, canvas, false));
 
     const params = new URLSearchParams(location.search);
     this.demo = params.get("demo") ?? "";
@@ -260,7 +262,13 @@ export class Game {
       if (this.input.confirmPressed || this.input.jumpPressed) this.newRun(this.titleWorld);
       return;
     }
-    if (this.scene === "pause") return;
+    if (this.scene === "pause") {
+      if (this.input.confirmPressed || this.input.jumpPressed) {
+        this.scene = this.prevScene;
+        this.syncControls();
+      }
+      return;
+    }
     if (this.scene === "shop") {
       this.updateShop();
       return;
@@ -285,7 +293,7 @@ export class Game {
     }
 
     if ((this.scene === "stage1" || this.scene === "stage2") && this.adventure) {
-      const scale = (this.h / VIEW_H) * ADVENTURE_ZOOM;
+      const scale = (this.h / VIEW_H) * adventureZoom(this.w, this.h);
       const viewW = this.w / scale;
       const viewH = this.h / scale;
       if (this.demo === "ballup") this.input.ball = true;
@@ -335,7 +343,7 @@ export class Game {
   }
 
   private updateShop(): void {
-    this.input.setMode("menu", false);
+    this.input.setMode("menu", false, true);
     this.shopMoveLock = Math.max(0, this.shopMoveLock - 0.016);
     if (this.shopMoveLock <= 0 && this.input.left) {
       this.shopSel = (this.shopSel + SHOP.length - 1) % SHOP.length;
@@ -466,9 +474,17 @@ export class Game {
   }
 
   private syncControls(): void {
+    this.input.pauseMenu = this.scene === "pause";
     if (this.scene === "stage1" || this.scene === "stage2") this.input.setMode("adventure");
     else if (this.scene === "pinball1" || this.scene === "bossPinball") this.input.setMode("pinball");
-    else this.input.setMode("menu", this.scene === "title");
+    else this.input.setMode("menu", this.scene === "title", this.scene === "shop");
+    const playingHud =
+      this.scene === "stage1" ||
+      this.scene === "stage2" ||
+      this.scene === "pinball1" ||
+      this.scene === "bossPinball" ||
+      this.scene === "pause";
+    this.input.setHudButtons(playingHud);
     const touch = this.input.usingTouch || matchMedia("(pointer: coarse)").matches;
     this.input.showTouch(touch);
     this.syncChrome();
@@ -490,6 +506,8 @@ export class Game {
     this.titleScores.hidden = this.scene !== "title" || blockedUi;
     this.titleArmor.hidden = (this.scene !== "title" && this.scene !== "shop") || blockedUi;
     this.hudGear.hidden = !playing || blockedUi;
+    const touch = this.input.usingTouch || matchMedia("(pointer: coarse)").matches;
+    this.input.showTouch(touch && !blockedUi);
   }
 
   private openControls(): void {
@@ -531,7 +549,10 @@ export class Game {
     } else this.drawPlay();
 
     if (this.scene !== "title") this.drawHud();
-    if (this.toastT > 0) comicText(ctx, this.toast, this.w / 2, this.w < 520 ? 168 : 132, 16, PAL.cyanLite, "center");
+    if (this.toastT > 0) {
+      const hud = hudBarHeight(this.h);
+      comicTextFit(ctx, this.toast, this.w / 2, hud + 18, 15, this.w - 28, PAL.cyanLite, "center");
+    }
     this.syncChrome();
   }
 
@@ -546,23 +567,22 @@ export class Game {
   private drawHud(): void {
     const ctx = this.ctx;
     const narrow = this.w < 520;
-    const hudLeft = narrow ? 58 : 64;
-    const progress = this.scene === "shop" ? "CASTLE ARMORY" : this.phase === "boss" ? "BOSS FINISHER" : this.phase === "table" ? "PINBALL TABLE" : "ADVENTURE";
-    comicText(ctx, `W${this.world} ${WORLD_NAMES[this.world]}`, hudLeft, narrow ? 36 : 22, 12, PAL.goldLite, "left");
-    comicText(ctx, progress, hudLeft, narrow ? 54 : 40, 12, PAL.cyanLite, "left");
-    comicText(ctx, `LIVES ${this.lives}`, hudLeft, narrow ? 72 : 58, 13, PAL.white, "left");
-    comicText(ctx, `COINS ${this.coins}`, narrow ? hudLeft : 168, narrow ? 90 : 58, 13, PAL.goldLite, "left");
-    if (this.adventure && (this.scene === "stage1" || this.scene === "stage2" || this.prevScene === "stage1" || this.prevScene === "stage2")) {
-      comicText(ctx, `HP ${this.adventure.hearts}/${this.adventure.maxHearts}`, narrow ? hudLeft : 280, narrow ? 108 : 58, 13, PAL.crimsonLite, "left");
-    }
+    const short = this.h < 520;
+    const inset = safeInsets();
+    const barH = hudBarHeight(this.h);
+    ctx.fillStyle = "rgba(10, 8, 6, 0.9)";
+    ctx.fillRect(0, 0, this.w, barH);
+    const hudLeft = 12 + inset.left;
+    const progress = this.scene === "shop" ? "ARMORY" : this.phase === "boss" ? "BOSS" : this.phase === "table" ? "PINBALL" : "QUEST";
+    const world = narrow ? `W${this.world}` : `W${this.world} ${WORLD_NAMES[this.world]}`;
     const pinballHud = this.scene === "pinball1" || this.scene === "bossPinball" || ((this.scene === "pause" || this.scene === "shop") && (this.prevScene === "pinball1" || this.prevScene === "bossPinball"));
-    if (!pinballHud) {
-      comicText(ctx, `SCORE ${this.score}`, narrow ? hudLeft : Math.min(this.w * 0.62, this.w - 120), narrow ? 126 : 22, 13, PAL.white, narrow ? "left" : "right");
-    }
-    if (!narrow) {
-      comicText(ctx, this.audio.musicMuted ? "MUS OFF" : "MUS ON", this.w - 16, 22, 12, PAL.white, "right");
-      comicText(ctx, this.audio.sfxMuted ? "SFX OFF" : "SFX ON", this.w - 16, 40, 12, PAL.white, "right");
-    }
+    const score = pinballHud && this.pinball ? Math.floor(this.pinball.score) : this.score;
+    const scoreLabel = pinballHud && this.pinball ? `${score}/${this.pinball.cfg.target}` : `${score}`;
+    comicText(ctx, narrow ? `${world} ${scoreLabel}` : `${world}   ${scoreLabel}`, hudLeft, inset.top + (short ? 16 : 18), 12, PAL.goldLite, "left");
+    const hp = this.adventure && (this.scene === "stage1" || this.scene === "stage2" || this.prevScene === "stage1" || this.prevScene === "stage2")
+      ? `  HP${this.adventure.hearts}`
+      : "";
+    comicText(ctx, `${progress}  ♥${this.lives}  ${this.coins}c${hp}`, hudLeft, inset.top + (short ? 34 : 38), 12, PAL.white, "left");
   }
 
   private drawTitle(): void {
@@ -586,17 +606,22 @@ export class Game {
       anchor: "center",
       rotation: this.time * 2.4,
     });
-    comicText(ctx, "PINBALL KNIGHT", this.w / 2, this.h * 0.2, Math.min(56, this.w * 0.08), PAL.goldLite, "center");
-    comicText(ctx, portrait ? "CASTLE  •  FORGE  •  CRYPT" : "SUNLIT CASTLE  •  LAVA FORGE  •  FROZEN CRYPT", this.w / 2, this.h * 0.3, portrait ? 14 : 16, PAL.white, "center");
-    comicText(ctx, portrait ? `WORLD ${this.titleWorld}  ${WORLD_NAMES[this.titleWorld]}` : `WORLD ${this.titleWorld}  ${WORLD_NAMES[this.titleWorld]}   LEFT/RIGHT TO CHOOSE`, this.w / 2, this.h * 0.38, portrait ? 14 : 16, PAL.goldLite, "center");
-    comicText(ctx, this.titleWorld > this.unlocked ? "LOCKED" : "PRESS START  /  TAP  /  ENTER", this.w / 2, this.h * 0.44, 18, PAL.cyanLite, "center");
-    comicText(ctx, `ARMOR  ${skinDef(currentSkin()).name}`, this.w / 2, this.h * 0.5, 14, PAL.goldLite, "center");
+    const short = this.h < 520;
+    const titleY = short ? 0.3 : 0.2;
+    const maxText = this.w - 28;
+    comicTextFit(ctx, "PINBALL KNIGHT", this.w / 2, this.h * titleY, Math.min(short ? 36 : 56, this.w * 0.08), maxText, PAL.goldLite, "center");
+    comicTextFit(ctx, portrait ? "CASTLE  •  FORGE  •  CRYPT" : "SUNLIT CASTLE  •  LAVA FORGE  •  FROZEN CRYPT", this.w / 2, this.h * (short ? 0.42 : 0.3), portrait ? 14 : 16, maxText, PAL.white, "center");
+    comicTextFit(ctx, portrait ? `WORLD ${this.titleWorld}  ${WORLD_NAMES[this.titleWorld]}` : `WORLD ${this.titleWorld}  ${WORLD_NAMES[this.titleWorld]}   LEFT/RIGHT TO CHOOSE`, this.w / 2, this.h * (short ? 0.52 : 0.38), portrait ? 14 : 16, maxText, PAL.goldLite, "center");
+    comicTextFit(ctx, this.titleWorld > this.unlocked ? "LOCKED" : "PRESS START  /  TAP  /  ENTER", this.w / 2, this.h * (short ? 0.62 : 0.44), 18, maxText, PAL.cyanLite, "center");
+    comicTextFit(ctx, `ARMOR  ${skinDef(currentSkin()).name}`, this.w / 2, this.h * (short ? 0.7 : 0.5), 14, maxText, PAL.goldLite, "center");
     const top = loadScores()[0];
-    if (top) comicText(ctx, `HIGH SCORE  ${top.initials}  ${top.score}  ${top.rank}`, this.w / 2, this.h * 0.55, 13, PAL.cyanLite, "center");
-    const helpY = portrait ? 0.7 : 0.78;
-    comicText(ctx, "Adventure camera is zoomed in 30% so the comic art reads on a phone", this.w / 2, this.h * helpY, 13, PAL.ink, "center");
-    comicText(ctx, "DESKTOP: WASD/ARROWS  SPACE JUMP  Z SLASH  X BALL", this.w / 2, this.h * (helpY + 0.05), 13, PAL.ink, "center");
-    comicText(ctx, "PINBALL: A/D FLIPPERS  SPACE PLUNGER  W/N/SHIFT NUDGE", this.w / 2, this.h * (helpY + 0.1), 13, PAL.ink, "center");
+    if (top) comicTextFit(ctx, `HIGH SCORE  ${top.initials}  ${top.score}  ${top.rank}`, this.w / 2, this.h * 0.55, 13, maxText, PAL.cyanLite, "center");
+    if (!short) {
+      const helpY = portrait ? 0.66 : 0.58;
+      comicTextFit(ctx, portrait ? "Phone view is zoomed in for easier reading" : "Phone view is zoomed in so the knight and table stay easy to read", this.w / 2, this.h * helpY, 13, maxText, PAL.white, "center");
+      comicTextFit(ctx, portrait ? "MOVE  JUMP  SWORD  BALL-UP" : "DESKTOP: WASD/ARROWS  SPACE JUMP  Z SLASH  X BALL", this.w / 2, this.h * (helpY + 0.04), 13, maxText, PAL.white, "center");
+      comicTextFit(ctx, portrait ? "PINBALL: FLIPPERS  LAUNCH  NUDGE" : "PINBALL: A/D FLIPPERS  SPACE PLUNGER  W/N/SHIFT NUDGE", this.w / 2, this.h * (helpY + 0.08), 13, maxText, PAL.white, "center");
+    }
   }
 
   private worldBackdrop(): "bg_castle_ramparts.jpg" | "bg_lava_forge.jpg" | "bg_frozen_crypt.jpg" {
@@ -608,36 +633,43 @@ export class Game {
   private drawShop(): void {
     const ctx = this.ctx;
     drawRampartBackdrop(ctx, this.w, this.h, this.time * 10, true, this.worldBackdrop());
-    const shopTop = this.w < 520 ? 118 : 88;
-    comicText(ctx, "CASTLE ARMORY", this.w / 2, shopTop, 32, PAL.goldLite, "center");
-    comicText(ctx, `COINS ${this.coins}   LEFT/RIGHT CHOOSE   JUMP/SLASH BUY   BALL CONTINUE`, this.w / 2, shopTop + 34, 13, PAL.white, "center");
+    const short = this.h < 520;
+    const shopTop = short ? 62 : this.w < 520 ? 78 : 88;
+    const rowH = short ? 46 : 64;
+    comicTextFit(ctx, "CASTLE ARMORY", this.w / 2, shopTop, short ? 22 : 32, this.w - 28, PAL.goldLite, "center");
+    comicTextFit(ctx, `COINS ${this.coins}   LEFT/RIGHT CHOOSE   JUMP BUY   BALL CONTINUE`, this.w / 2, shopTop + 26, 12, this.w - 24, PAL.white, "center");
     SHOP.forEach((item, i) => {
-      const y = shopTop + 76 + i * 70;
+      const y = shopTop + 58 + i * rowH;
       ctx.fillStyle = i === this.shopSel ? "rgba(240,192,64,0.28)" : "rgba(26,18,12,0.45)";
-      ctx.fillRect(this.w * 0.12, y - 24, this.w * 0.76, 58);
-      comicText(ctx, `${item.name}  —  ${item.cost}c`, this.w * 0.16, y, 18, i === this.shopSel ? PAL.goldLite : PAL.white, "left");
-      comicText(ctx, item.desc, this.w * 0.16, y + 20, 13, PAL.cyanLite, "left");
+      ctx.fillRect(this.w * 0.08, y - 20, this.w * 0.84, short ? 40 : 54);
+      comicTextFit(ctx, `${item.name}  —  ${item.cost}c`, this.w * 0.12, y, short ? 14 : 18, this.w * 0.76, i === this.shopSel ? PAL.goldLite : PAL.white, "left");
+      if (!short) comicTextFit(ctx, item.desc, this.w * 0.12, y + 18, 13, this.w * 0.76, PAL.cyanLite, "left");
     });
-    comicText(ctx, `ARMOR  ${skinDef(currentSkin()).name}   TAP ARMOR ON TITLE TO CHANGE`, this.w / 2, this.h - 78, 13, PAL.goldLite, "center");
-    comicText(ctx, "PRESS BALL / X FOR THE NEXT WORLD", this.w / 2, this.h - 48, 16, PAL.cyanLite, "center");
+    if (this.h >= 520) {
+      comicTextFit(ctx, `ARMOR  ${skinDef(currentSkin()).name}`, this.w / 2, this.h - 188, 13, this.w - 28, PAL.goldLite, "center");
+      comicTextFit(ctx, "BALL / X CONTINUES", this.w / 2, this.h - 166, 14, this.w - 28, PAL.cyanLite, "center");
+    }
   }
 
   private drawGameOver(): void {
     const ctx = this.ctx;
     ctx.fillStyle = "#120c08";
     ctx.fillRect(0, 0, this.w, this.h);
-    comicText(ctx, "GAME OVER", this.w / 2, this.h * 0.16, 42, PAL.crimsonLite, "center");
-    comicText(ctx, `RANK ${this.runRank}`, this.w / 2, this.h * 0.26, 28, PAL.goldLite, "center");
-    comicText(ctx, `SCORE ${this.score}`, this.w / 2, this.h * 0.34, 18, PAL.white, "center");
+    const short = this.h < 520;
+    const hud = hudBarHeight(this.h);
+    comicText(ctx, "GAME OVER", this.w / 2, short ? hud + 28 : this.h * 0.16, short ? 26 : 42, PAL.crimsonLite, "center");
+    comicText(ctx, `RANK ${this.runRank}`, this.w / 2, short ? hud + 58 : this.h * 0.26, short ? 18 : 28, PAL.goldLite, "center");
+    comicText(ctx, `SCORE ${this.score}`, this.w / 2, short ? hud + 82 : this.h * 0.34, 18, PAL.white, "center");
     if (this.continueT > 0 && !this.scoreSaved) {
-      comicText(ctx, "CONTINUE?", this.w / 2, this.h * 0.42, 24, PAL.goldLite, "center");
-      comicText(ctx, String(Math.max(0, Math.ceil(this.continueT))), this.w / 2, this.h * 0.52, 48, PAL.white, "center");
-      comicText(ctx, `INSERT COIN  (${this.continueCost} COINS)   YOU HAVE ${this.coins}`, this.w / 2, this.h * 0.62, 15, PAL.cyanLite, "center");
-      comicText(ctx, "PRESS C / ENTER / START", this.w / 2, this.h * 0.68, 14, PAL.white, "center");
+      comicText(ctx, "CONTINUE?", this.w / 2, short ? hud + 100 : this.h * 0.42, short ? 16 : 24, PAL.goldLite, "center");
+      comicText(ctx, String(Math.max(0, Math.ceil(this.continueT))), this.w / 2, short ? hud + 128 : this.h * 0.52, short ? 28 : 48, PAL.white, "center");
+      comicTextFit(ctx, `INSERT COIN  (${this.continueCost} COINS)   YOU HAVE ${this.coins}`, this.w / 2, short ? hud + 156 : this.h * 0.62, short ? 12 : 15, this.w - 28, PAL.cyanLite, "center");
+      comicText(ctx, "PRESS C / ENTER / START", this.w / 2, short ? hud + 176 : this.h * 0.68, 14, PAL.white, "center");
     } else {
       comicText(ctx, "PRESS START FOR TITLE", this.w / 2, this.h * 0.42, 14, PAL.white, "center");
     }
-    this.drawScoreBoard(this.h * 0.74);
+    if (!short) this.drawScoreBoard(this.h * 0.74);
+    else if (this.h >= 430) this.drawScoreBoard(Math.min(this.h - 118, hud + 200));
   }
 
   private drawVictory(): void {
@@ -647,12 +679,14 @@ export class Game {
       anchor: "feet",
       alpha: 0.9,
     });
-    comicText(ctx, "VICTORY", this.w / 2, this.h * 0.16, 42, PAL.goldLite, "center");
-    comicText(ctx, `RANK ${this.runRank}`, this.w / 2, this.h * 0.26, 32, PAL.cyanLite, "center");
-    comicText(ctx, "THE ARMORED SKELETON KING FALLS", this.w / 2, this.h * 0.34, 16, PAL.white, "center");
-    comicText(ctx, `SCORE ${this.victoryStats.score}   COINS ${this.victoryStats.coins}`, this.w / 2, this.h * 0.4, 16, PAL.gold, "center");
-    comicText(ctx, "PLAY AGAIN  —  ENTER / START", this.w / 2, this.h * 0.46, 14, PAL.white, "center");
-    this.drawScoreBoard(this.h * 0.54);
+    const short = this.h < 520;
+    const hud = hudBarHeight(this.h);
+    comicText(ctx, "VICTORY", this.w / 2, short ? hud + 28 : this.h * 0.16, short ? 28 : 42, PAL.goldLite, "center");
+    comicText(ctx, `RANK ${this.runRank}`, this.w / 2, short ? hud + 58 : this.h * 0.26, short ? 22 : 32, PAL.cyanLite, "center");
+    comicTextFit(ctx, "THE ARMORED SKELETON KING FALLS", this.w / 2, short ? hud + 84 : this.h * 0.34, 16, this.w - 28, PAL.white, "center");
+    comicTextFit(ctx, `SCORE ${this.victoryStats.score}   COINS ${this.victoryStats.coins}`, this.w / 2, short ? hud + 108 : this.h * 0.4, 16, this.w - 28, PAL.gold, "center");
+    comicText(ctx, "PLAY AGAIN  —  ENTER / START", this.w / 2, short ? hud + 130 : this.h * 0.46, 14, PAL.white, "center");
+    this.drawScoreBoard(short ? hud + 154 : this.h * 0.54);
   }
 
   private drawScoreBoard(top: number): void {
@@ -722,8 +756,9 @@ export class Game {
   private exposeMetrics(): void {
     const api = {
       metrics: () => {
-        const knightScreen = this.h * (KNIGHT_H / VIEW_H) * ADVENTURE_ZOOM;
-        const ballScreen = this.h * (BALL_H / VIEW_H) * ADVENTURE_ZOOM;
+        const zoom = adventureZoom(this.w, this.h);
+        const knightScreen = this.h * (KNIGHT_H / VIEW_H) * zoom;
+        const ballScreen = this.h * (BALL_H / VIEW_H) * zoom;
         const slashProgress = this.adventure && this.adventure.slashT > 0 ? 1 - this.adventure.slashT / this.adventure.slashDur : 0;
         const pinballFrame = this.pinball ? this.pinball.frame(this.w, this.h) : null;
         return {
@@ -751,7 +786,7 @@ export class Game {
             : null,
           viewW: this.w,
           viewH: this.h,
-          adventureZoom: ADVENTURE_ZOOM,
+          adventureZoom: adventureZoom(this.w, this.h),
           knightHeightPx: knightScreen,
           knightPctOfView: knightScreen / this.h,
           ballUpHeightPx: ballScreen,

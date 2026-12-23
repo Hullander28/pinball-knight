@@ -1,4 +1,8 @@
-import type { ControlSettings, KeyAction } from "./controls";
+import {
+  playButtons,
+  type ControlSettings,
+  type KeyAction,
+} from "./controls";
 
 export type ControlMode = "adventure" | "pinball" | "menu";
 
@@ -37,6 +41,9 @@ export class Input {
   usingTouch = false;
   mode: ControlMode = "menu";
   worldSelect = true;
+  shop = false;
+  hudButtons = false;
+  pauseMenu = false;
   blocked = false;
 
   private keys = new Set<string>();
@@ -68,7 +75,13 @@ export class Input {
   };
   private touchRoot: HTMLElement;
   private pointers = new Map<number, { x: number; y: number }>();
+  private pointerButtons = new Map<number, string>();
+  private canvasFlips = new Map<number, "flipL" | "flipR">();
   private settings: ControlSettings;
+  private rendered = false;
+  private renderedPause = false;
+  private viewW = typeof window === "undefined" ? 390 : window.innerWidth;
+  private viewH = typeof window === "undefined" ? 844 : window.innerHeight;
 
   constructor(touchRoot: HTMLElement, settings: ControlSettings) {
     this.touchRoot = touchRoot;
@@ -76,9 +89,11 @@ export class Input {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.clearAll);
+    window.addEventListener("resize", this.onResize);
     this.touchRoot.addEventListener("pointerdown", this.onPointerDown);
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("pointercancel", this.onPointerUp);
+    this.touchRoot.addEventListener("lostpointercapture", this.onLostCapture, true);
     window.addEventListener(
       "touchstart",
       () => {
@@ -90,18 +105,31 @@ export class Input {
 
   setSettings(settings: ControlSettings): void {
     this.settings = settings;
-    this.renderTouch();
+    this.renderTouch(true);
   }
 
-  setMode(mode: ControlMode, worldSelect = mode === "menu"): void {
+  setMode(mode: ControlMode, worldSelect = mode === "menu", shop = false): void {
+    if (this.mode === mode && this.worldSelect === worldSelect && this.shop === shop && this.rendered && this.renderedPause === this.pauseMenu) return;
     this.mode = mode;
     this.worldSelect = worldSelect;
-    this.renderTouch();
+    this.shop = shop;
+    this.renderTouch(true);
+  }
+
+  setHudButtons(show: boolean): void {
+    if (this.hudButtons === show && this.rendered) return;
+    this.hudButtons = show;
+    if (this.rendered && !this.touchRoot.hidden) this.renderTouch(true);
   }
 
   showTouch(show: boolean): void {
-    this.touchRoot.hidden = !show;
-    if (show) this.renderTouch();
+    const hidden = !show;
+    if (this.touchRoot.hidden === hidden) {
+      if (show && !this.rendered) this.renderTouch(true);
+      return;
+    }
+    this.touchRoot.hidden = hidden;
+    if (show) this.renderTouch(true);
   }
 
   beginFrame(): void {
@@ -226,9 +254,17 @@ export class Input {
     this.syncKeys();
   };
 
+  private onResize = (): void => {
+    this.viewW = window.innerWidth;
+    this.viewH = window.innerHeight;
+    if (this.rendered && !this.touchRoot.hidden) this.relayout();
+  };
+
   private clearAll = (): void => {
     this.keys.clear();
     this.pointers.clear();
+    this.pointerButtons.clear();
+    this.canvasFlips.clear();
     this.syncKeys();
     this.left = this.right = this.jump = this.slash = this.bash = this.ball = false;
     this.flipL = this.flipR = this.plunger = this.nudge = false;
@@ -268,83 +304,132 @@ export class Input {
   }
 
   private applyTouchFlags(): void {
-    for (const el of this.touchRoot.querySelectorAll<HTMLElement>("[data-act]")) {
-      if (el.dataset.held !== "1") continue;
-      const act = el.dataset.act;
-      if (act === "left") this.left = true;
-      if (act === "right") this.right = true;
-      if (act === "jump") this.jump = true;
-      if (act === "slash") this.slash = true;
-      if (act === "bash") this.bash = true;
-      if (act === "ball") this.ball = true;
-      if (act === "flipL") this.flipL = true;
-      if (act === "flipR") this.flipR = true;
-      if (act === "plunger") this.plunger = true;
-      if (act === "nudge") this.nudge = true;
-      if (act === "confirm") this.confirm = true;
-      if (act === "mute") this.mute = true;
-      if (act === "music") this.music = true;
-      if (act === "pause") this.pause = true;
-      if (act === "coin") this.coin = true;
+    const heldActs = new Set(this.pointerButtons.values());
+    for (const act of heldActs) this.applyAct(act);
+    for (const side of this.canvasFlips.values()) {
+      if (side === "flipL") this.flipL = true;
+      if (side === "flipR") this.flipR = true;
     }
+    for (const el of this.touchRoot.querySelectorAll<HTMLElement>("[data-act]")) {
+      el.dataset.held = heldActs.has(el.dataset.act ?? "") ? "1" : "0";
+    }
+  }
+
+  private applyAct(act: string): void {
+    if (act === "left") this.left = true;
+    if (act === "right") this.right = true;
+    if (act === "jump") this.jump = true;
+    if (act === "slash") this.slash = true;
+    if (act === "bash") this.bash = true;
+    if (act === "ball") this.ball = true;
+    if (act === "flipL") this.flipL = true;
+    if (act === "flipR") this.flipR = true;
+    if (act === "plunger") this.plunger = true;
+    if (act === "nudge") this.nudge = true;
+    if (act === "confirm") this.confirm = true;
+    if (act === "mute") this.mute = true;
+    if (act === "music") this.music = true;
+    if (act === "pause") this.pause = true;
+    if (act === "coin") this.coin = true;
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     if (this.blocked) return;
     const target = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
-    if (!target) return;
+    if (!target?.dataset.act) return;
     e.preventDefault();
     this.usingTouch = true;
     const before = this.snapshotPresses();
-    target.dataset.held = "1";
-    target.setPointerCapture?.(e.pointerId);
+    this.pointerButtons.set(e.pointerId, target.dataset.act);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic test events may not own an active pointer.
+    }
     this.syncKeys();
     this.latchPresses(before);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    this.pointers.delete(e.pointerId);
-    for (const el of this.touchRoot.querySelectorAll<HTMLElement>("[data-act]")) {
-      el.dataset.held = "0";
-    }
-    this.syncKeys();
+    if (!this.pointerButtons.has(e.pointerId) && !this.pointers.has(e.pointerId)) return;
+    this.releasePointer(e.pointerId);
   };
+
+  private onLostCapture = (e: PointerEvent): void => {
+    if (!this.pointerButtons.has(e.pointerId)) return;
+    this.releasePointer(e.pointerId);
+  };
+
+  private releasePointer(pointerId: number): void {
+    this.pointers.delete(pointerId);
+    this.pointerButtons.delete(pointerId);
+    this.syncKeys();
+  }
 
   handleCanvasPointer(e: PointerEvent, canvas: HTMLCanvasElement, down: boolean): void {
     if (this.blocked || this.mode !== "pinball") return;
     if ((e.target as HTMLElement).closest?.("[data-act]")) return;
+    if (!down) {
+      if (this.canvasFlips.delete(e.pointerId)) this.syncKeys();
+      return;
+    }
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     if (y < rect.height * 0.12) return;
     this.usingTouch = true;
-    if (down) {
-      if (x < rect.width * 0.5) this.flipL = true;
-      else this.flipR = true;
+    this.canvasFlips.set(e.pointerId, x < rect.width * 0.5 ? "flipL" : "flipR");
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic test events may not own an active pointer.
     }
+    this.syncKeys();
   }
 
   private place(id: string, layout: "adventure" | "pinball"): string {
-    const pos = this.settings[layout][id];
+    const pos = playButtons(this.settings, layout, this.viewW, this.viewH)[id];
     const size = this.settings.touchSize;
     const opacity = this.settings.touchOpacity;
-    return `left:${pos.x}%;top:${pos.y}%;right:auto;bottom:auto;transform:translate(-50%,-50%) scale(${size});opacity:${opacity}`;
+    const sab = typeof document === "undefined" ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sab")) || 0;
+    const maxY = 100 - ((sab + 54) / Math.max(1, this.viewH)) * 100;
+    const y = Math.min(pos.y, Math.max(12, maxY));
+    return `left:${pos.x}%;top:${y}%;right:auto;bottom:auto;transform:translate(-50%,-50%) scale(${size});opacity:${opacity}`;
   }
 
-  private renderTouch(): void {
-    const mutePause = `
+  private relayout(): void {
+    if (this.mode === "adventure") {
+      for (const id of ["left", "right", "jump", "slash", "ball", "bash"]) {
+        const el = this.touchRoot.querySelector<HTMLElement>(`[data-act="${id}"]`);
+        if (el) el.setAttribute("style", this.place(id, "adventure"));
+      }
+    } else if (this.mode === "pinball") {
+      for (const id of ["flipL", "flipR", "plunger", "nudge"]) {
+        const el = this.touchRoot.querySelector<HTMLElement>(`[data-act="${id}"]`);
+        if (el) el.setAttribute("style", this.place(id, "pinball"));
+      }
+    }
+  }
+
+  private renderTouch(force = false): void {
+    if (!force && this.rendered && this.pointerButtons.size > 0) return;
+    this.viewW = window.innerWidth;
+    this.viewH = window.innerHeight;
+    const mutePause = this.hudButtons
+      ? `
       <button class="btn pause" data-act="pause">II</button>
       <button class="btn mute" data-act="mute">SFX</button>
       <button class="btn music" data-act="music">MUS</button>
-    `;
+    `
+      : "";
     if (this.mode === "adventure") {
       this.touchRoot.innerHTML = `
         ${mutePause}
         <button class="btn move" data-act="left" style="${this.place("left", "adventure")}">LEFT</button>
         <button class="btn move" data-act="right" style="${this.place("right", "adventure")}">RIGHT</button>
         <button class="btn jump" data-act="jump" style="${this.place("jump", "adventure")}">JUMP</button>
-        <button class="btn slash" data-act="slash" style="${this.place("slash", "adventure")}">SLASH</button>
+        <button class="btn slash" data-act="slash" style="${this.place("slash", "adventure")}">SWORD</button>
         <button class="btn ball" data-act="ball" style="${this.place("ball", "adventure")}">BALL</button>
         <button class="btn bash" data-act="bash" style="${this.place("bash", "adventure")}">BASH</button>
       `;
@@ -353,23 +438,33 @@ export class Input {
         ${mutePause}
         <button class="btn flip-l" data-act="flipL" style="${this.place("flipL", "pinball")}">LEFT</button>
         <button class="btn flip-r" data-act="flipR" style="${this.place("flipR", "pinball")}">RIGHT</button>
-        <button class="btn plunger" data-act="plunger" style="${this.place("plunger", "pinball")}">SHOOT</button>
+        <button class="btn plunger" data-act="plunger" style="${this.place("plunger", "pinball")}">LAUNCH</button>
         <button class="btn nudge" data-act="nudge" style="${this.place("nudge", "pinball")}">NUDGE</button>
+      `;
+    } else if (this.shop) {
+      this.touchRoot.innerHTML = `
+        ${mutePause}
+        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);opacity:${this.settings.touchOpacity}">LEFT</button>
+        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);min-width:148px;height:56px;opacity:${this.settings.touchOpacity}">BUY</button>
+        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);opacity:${this.settings.touchOpacity}">RIGHT</button>
       `;
     } else if (this.worldSelect) {
       this.touchRoot.innerHTML = `
         ${mutePause}
-        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">WORLD-</button>
-        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);min-width:160px;height:56px;opacity:${this.settings.touchOpacity}">START</button>
-        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">WORLD+</button>
+        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);opacity:${this.settings.touchOpacity}">WORLD-</button>
+        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);min-width:148px;height:56px;opacity:${this.settings.touchOpacity}">START</button>
+        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);opacity:${this.settings.touchOpacity}">WORLD+</button>
       `;
     } else {
       this.touchRoot.innerHTML = `
         ${mutePause}
-        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">LEFT</button>
-        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);min-width:160px;height:56px;opacity:${this.settings.touchOpacity}">START</button>
-        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">RIGHT</button>
+        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);opacity:${this.settings.touchOpacity}">LEFT</button>
+        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);min-width:148px;height:56px;opacity:${this.settings.touchOpacity}">${this.pauseMenu ? "RESUME" : "START"}</button>
+        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);opacity:${this.settings.touchOpacity}">RIGHT</button>
       `;
     }
+    this.rendered = true;
+    this.renderedPause = this.pauseMenu;
+    this.applyTouchFlags();
   }
 }

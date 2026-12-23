@@ -3,6 +3,7 @@ import { image } from "./assets";
 import {
   PAL,
   comicText,
+  comicTextFit,
   drawCyanTrail,
   drawRampartBackdrop,
   drawWorldBoss,
@@ -24,6 +25,45 @@ const DRAIN_L = 346;
 const DRAIN_R = 418;
 const GRAVITY = 1280;
 const MAX_SPEED = 2500;
+const PHYSICS_STEPS = 6;
+
+const SLING_L: [number, number][] = [
+  [108, 748],
+  [198, 838],
+  [116, 850],
+];
+const SLING_R: [number, number][] = [
+  [660, 748],
+  [570, 838],
+  [652, 850],
+];
+
+export function safeInsets(): { top: number; bot: number; left: number; right: number } {
+  if (typeof document === "undefined") return { top: 0, bot: 0, left: 0, right: 0 };
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    top: parseFloat(cs.getPropertyValue("--sat")) || 0,
+    bot: parseFloat(cs.getPropertyValue("--sab")) || 0,
+    left: parseFloat(cs.getPropertyValue("--sal")) || 0,
+    right: parseFloat(cs.getPropertyValue("--sar")) || 0,
+  };
+}
+
+export function hudBarHeight(viewH: number): number {
+  return (viewH < 520 ? 46 : 54) + safeInsets().top;
+}
+
+export function pinballChrome(viewW: number, viewH: number): { padTop: number; padBot: number; padSide: number } {
+  const short = viewH < 520;
+  const portrait = viewH >= viewW;
+  const inset = safeInsets();
+  const bannerStrip = portrait && viewW < 700 ? 28 : 8;
+  return {
+    padTop: hudBarHeight(viewH) + bannerStrip,
+    padBot: (portrait && viewW < 700 ? 158 : short ? 8 : 18) + inset.bot,
+    padSide: (portrait ? 2 : short ? 100 : 20) + Math.max(inset.left, inset.right),
+  };
+}
 
 export type WorldId = 1 | 2 | 3;
 
@@ -81,6 +121,9 @@ interface Ball {
   orbit: number;
   orbitDir: number;
   fireT: number;
+  stuckT: number;
+  lastX: number;
+  lastY: number;
 }
 
 interface LockTarget {
@@ -98,6 +141,10 @@ interface Flipper {
   angle: number;
   omega: number;
   side: -1 | 1;
+}
+
+function isBannerText(text: string): boolean {
+  return /^(WARNING!|DANGER!|TILT!|SKILL SHOT|MULTIBALL|ARCADE KO|[0-9]X ORBIT)/.test(text);
 }
 
 function poly(points: [number, number][], bounce: number, kind: Seg["kind"]): Seg[] {
@@ -171,6 +218,7 @@ export class PinballMode {
   kickbackT = 0;
   shieldHp = 2;
   bossCrystal = { x: 384, y: 168 };
+  private launchedThisFrame = false;
 
   constructor(
     private audio: AudioBus,
@@ -292,21 +340,21 @@ export class PinballMode {
       ball.vy -= 86;
     }
     if (this.nudgeStrikes === 1) {
-      this.message = "WARNING!";
-      this.messageT = 1.1;
-      this.fx.float(384, 520, "WARNING!", PAL.goldLite);
+      this.callout("WARNING!", 1.1);
     } else if (this.nudgeStrikes === 2) {
-      this.message = "DANGER!";
-      this.messageT = 1.1;
-      this.fx.float(384, 520, "DANGER!", PAL.crimsonLite);
+      this.callout("DANGER!", 1.1);
     } else {
       this.tilted = true;
       this.tilt = 1;
       this.audio.tilt();
-      this.message = "TILT!";
-      this.messageT = 2.2;
-      this.fx.float(384, 500, "TILT!", PAL.crimsonLite);
+      this.callout("TILT!", 2.2);
     }
+  }
+
+  private callout(text: string, duration: number): void {
+    this.message = text;
+    this.messageT = duration;
+    this.fx.floaters = this.fx.floaters.filter((floater) => !isBannerText(floater.text));
   }
 
   private trySkillShot(): void {
@@ -322,9 +370,7 @@ export class PinballMode {
     this.audio.skill();
     this.fx.punch(10, 0.05);
     this.fx.stars(this.skillTarget.x, this.skillTarget.y, 8);
-    this.fx.float(this.skillTarget.x, this.skillTarget.y - 24, "SKILL SHOT! +1500", PAL.cyanLite);
-    this.message = "SKILL SHOT! +1500";
-    this.messageT = 1.8;
+    this.callout("SKILL SHOT! +1500", 1.8);
     const lock = this.locks.find((item) => !item.lit);
     if (lock) {
       lock.lit = true;
@@ -381,8 +427,8 @@ export class PinballMode {
     ball.held = false;
     ball.live = true;
     ball.enteredPlay = true;
-    ball.x = 168;
-    ball.y = 846;
+    ball.x = 214;
+    ball.y = 808;
     ball.vx = -420;
     ball.vy = -80;
     this.live = true;
@@ -397,8 +443,8 @@ export class PinballMode {
           [46, 360],
           [40, 500],
           [42, 640],
-          [52, 740],
-          [70, 792],
+          [52, 700],
+          [64, 736],
         ],
         0.55,
         "rail",
@@ -424,18 +470,19 @@ export class PinballMode {
           [642, 360],
           [648, 500],
           [646, 640],
-          [636, 740],
-          [618, 792],
+          [648, 700],
+          [656, 736],
         ],
         0.42,
         "rail",
       ),
+      { x1: 64, y1: 736, x2: 108, y2: 748, bounce: 0.4, kind: "wall" },
+      { x1: 656, y1: 736, x2: 660, y2: 748, bounce: 0.4, kind: "wall" },
       ...poly(
         [
-          [70, 792],
-          [118, 828],
-          [176, 872],
-          [220, 910],
+          [116, 850],
+          [148, 892],
+          [196, 918],
           [236, 948],
         ],
         0.38,
@@ -443,10 +490,9 @@ export class PinballMode {
       ),
       ...poly(
         [
-          [618, 792],
-          [590, 828],
-          [548, 872],
-          [528, 910],
+          [652, 850],
+          [620, 892],
+          [572, 918],
           [532, 948],
         ],
         0.38,
@@ -454,24 +500,24 @@ export class PinballMode {
       ),
       ...poly(
         [
-          [74, 792],
-          [132, 838],
-          [188, 884],
-          [228, 918],
+          [108, 748],
+          [153, 793],
+          [198, 838],
         ],
         1.2,
         "sling",
       ),
       ...poly(
         [
-          [646, 792],
-          [590, 838],
-          [548, 884],
-          [530, 918],
+          [660, 748],
+          [615, 793],
+          [570, 838],
         ],
         1.2,
         "sling",
       ),
+      ...poly(SLING_L, 0.42, "wall"),
+      ...poly(SLING_R, 0.42, "wall"),
       { x1: DRAIN_L, y1: 792, x2: DRAIN_L, y2: 1010, bounce: 0.25, kind: "wall" },
       { x1: DRAIN_R, y1: 792, x2: DRAIN_R, y2: 1010, bounce: 0.25, kind: "wall" },
       { x1: 236, y1: 948, x2: DRAIN_L, y2: 1004, bounce: 0.2, kind: "wall" },
@@ -555,6 +601,9 @@ export class PinballMode {
       orbit: 0,
       orbitDir: 0,
       fireT: 0,
+      stuckT: 0,
+      lastX: LANE_X,
+      lastY: LANE_SPAWN_Y,
     }];
     this.multiball = false;
     this.kickbackT = this.cfg.world === 3 ? 8 : 0;
@@ -571,6 +620,8 @@ export class PinballMode {
     this.skillHit = false;
     this.skillWindow = 0;
     this.drained = false;
+    this.message = "";
+    this.messageT = 0;
   }
 
   private pullBall(ball: Ball): void {
@@ -603,6 +654,7 @@ export class PinballMode {
 
   update(dt: number, input: Input): PinballResult {
     this.time += dt;
+    this.launchedThisFrame = false;
     this.fx.update(dt);
     this.messageT = Math.max(0, this.messageT - dt);
     this.bossFlash = Math.max(0, this.bossFlash - dt);
@@ -633,26 +685,32 @@ export class PinballMode {
       if (input.plunger) {
         this.charging = true;
         this.plunger = Math.min(1, this.plunger + dt * 0.85);
-      } else if (this.charging && (input.plungerReleased || !input.plunger)) {
-        const power = 1760 + this.plunger * 640;
+      } else if (input.plungerPressed) {
+        this.charging = true;
+        this.plunger = Math.max(this.plunger, 0.42);
+      }
+      const tapLaunch = input.plungerPressed && !input.plunger;
+      const released = !input.plunger && (this.charging || tapLaunch || input.plungerReleased);
+      if (released) {
+        const power = 1760 + Math.max(this.plunger, tapLaunch ? 0.46 : 0.38) * 640;
         this.vy = -power;
         this.vx = -20;
         this.live = true;
         held.held = false;
         held.live = true;
         this.charging = false;
+        this.launchedThisFrame = true;
         this.audio.plunger();
         this.skillWindow = 3.5;
         this.skillDone = false;
         this.skillHit = false;
-        this.message = "SKILL SHOT!";
-        this.messageT = 1.2;
+        this.callout("SKILL SHOT!", 1.2);
         this.plunger = 0;
       }
       this.pushBall(held);
     }
 
-    const spaceNudge = input.plungerPressed && !this.balls.some((ball) => ball.held);
+    const spaceNudge = input.plungerPressed && !this.launchedThisFrame && !this.balls.some((ball) => ball.held);
     if ((input.nudgePressed || spaceNudge) && !this.tilted && this.balls.some((ball) => ball.live)) {
       this.applyNudge();
     }
@@ -668,9 +726,10 @@ export class PinballMode {
       if (!ball.live) continue;
       this.activeBall = ball;
       this.pullBall(ball);
-      const steps = 10;
+      const steps = PHYSICS_STEPS;
       const sdt = dt / steps;
       for (let i = 0; i < steps; i++) this.step(sdt);
+      this.guardStuck(ball, dt);
       this.spin += (this.vx * dt) / BALL_R;
       this.trail.push({ x: this.bx, y: this.by });
       if (this.trail.length > 12) this.trail.shift();
@@ -691,10 +750,9 @@ export class PinballMode {
       this.syncPrimary();
     }
 
-    if (this.score >= this.cfg.target && !this.cfg.boss) {
+    if (this.score >= this.cfg.target && !this.cfg.boss && !this.cleared) {
       this.cleared = true;
-      this.message = "GATE UNLOCKED";
-      this.messageT = 2;
+      this.callout("GATE UNLOCKED", 2);
     }
     if (this.cfg.boss && this.bossHp <= 0) {
       this.bossDown = true;
@@ -768,9 +826,7 @@ export class PinballMode {
     this.score += 800 * this.scoreMult();
     this.audio.orbit();
     this.fx.punch(8, 0.04);
-    this.message = `${this.orbitMult}X ORBIT!`;
-    this.messageT = 1.5;
-    this.fx.float(384, 210, `${this.orbitMult}X ORBIT!`, PAL.goldLite);
+    this.callout(`${this.orbitMult}X ORBIT!`, 1.5);
   }
 
   private startMultiball(): void {
@@ -778,8 +834,7 @@ export class PinballMode {
     this.multiball = true;
     this.audio.multiball();
     this.fx.flash = 0.8;
-    this.message = "MULTIBALL!!";
-    this.messageT = 2;
+    this.callout("MULTIBALL!!", 2);
     for (let i = 0; i < 2; i++) {
       this.balls.push({
         x: 300 + i * 140,
@@ -794,6 +849,9 @@ export class PinballMode {
         orbit: 0,
         orbitDir: 0,
         fireT: 0,
+        stuckT: 0,
+        lastX: 300 + i * 140,
+        lastY: 250,
       });
     }
   }
@@ -953,8 +1011,7 @@ export class PinballMode {
       this.rampLit = true;
       this.mult = Math.max(this.mult, 3);
       this.audio.skill();
-      this.message = this.cfg.world === 2 ? "FORGE ANVIL LIT — 3X" : this.cfg.world === 3 ? "ICE CRYSTALS SHATTERED — 3X" : "ROYAL SHIELDS DOWN — 3X";
-      this.messageT = 1.8;
+      this.callout(this.cfg.world === 2 ? "FORGE ANVIL LIT — 3X" : this.cfg.world === 3 ? "ICE CRYSTALS SHATTERED — 3X" : "ROYAL SHIELDS DOWN — 3X", 1.8);
     }
     const nx = dist === 0 ? 0 : dx / dist;
     const ny = dist === 0 ? -1 : dy / dist;
@@ -1027,22 +1084,19 @@ export class PinballMode {
     this.fx.float(cx, cy + 36, this.charge >= 1 ? "SUPER HIT" : "SOUL HIT");
     if (this.bossHp <= 0) {
       this.bossDown = true;
-      this.message = "ARCADE KO!";
-      this.messageT = 2;
+      this.callout("ARCADE KO!", 2);
     }
   }
 
   frame(viewW: number, viewH: number): { x: number; y: number; w: number; h: number } {
-    const short = viewH < 520;
-    const narrow = viewW < 520;
-    const padTop = short ? 78 : narrow ? 176 : 124;
-    const padBot = short ? 14 : viewW < 700 ? 118 : 28;
-    const availH = viewH - padTop - padBot;
-    const availW = viewW < viewH ? viewW * 0.98 : Math.min(viewW * 0.46, availH * (TABLE_W / TABLE_H));
+    const { padTop, padBot, padSide } = pinballChrome(viewW, viewH);
+    const availH = Math.max(80, viewH - padTop - padBot);
+    const availW = Math.max(80, viewW - padSide * 2);
     const scale = Math.min(availW / TABLE_W, availH / TABLE_H);
+    const portraitDeck = viewH >= viewW && viewW < 700;
     return {
       x: (viewW - TABLE_W * scale) / 2,
-      y: padTop + (availH - TABLE_H * scale) / 2,
+      y: portraitDeck ? padTop + 2 : padTop + Math.max(2, (availH - TABLE_H * scale) / 2),
       w: TABLE_W * scale,
       h: TABLE_H * scale,
     };
@@ -1056,7 +1110,7 @@ export class PinballMode {
     drawRampartBackdrop(ctx, viewW, viewH, this.time * 12, true, bg);
 
     ctx.save();
-    ctx.translate(ox + (Math.random() - 0.5) * this.fx.shake, oy + (Math.random() - 0.5) * this.fx.shake);
+    ctx.translate(ox + this.fx.shakeX, oy + this.fx.shakeY);
     ctx.scale(scale, scale);
 
     const fieldName = this.cfg.world === 2 ? "playfield_lava_forge.jpg" : this.cfg.world === 3 ? "playfield_frozen_crypt.jpg" : "playfield_courtyard.jpg";
@@ -1112,24 +1166,27 @@ export class PinballMode {
       comicText(ctx, "3X", 595, 290, 16, PAL.cyanLite, "center");
     }
 
-    this.drawSling(ctx, [[74, 792], [228, 918], [112, 942]], this.slingFlashL > 0);
-    this.drawSling(ctx, [[646, 792], [508, 918], [620, 942]], this.slingFlashR > 0);
+    this.drawSling(ctx, SLING_L, this.slingFlashL > 0);
+    this.drawSling(ctx, SLING_R, this.slingFlashR > 0);
     for (const lock of this.locks) {
       ctx.beginPath();
-      ctx.arc(lock.x, lock.y, 22, 0, Math.PI * 2);
+      ctx.arc(lock.x, lock.y, 18, 0, Math.PI * 2);
       ctx.fillStyle = lock.lit ? PAL.goldLite : "rgba(18,12,8,0.88)";
       ctx.fill();
       ink(ctx, 3);
       ctx.stroke();
-      comicText(ctx, "LOCK", lock.x, lock.y, 11, lock.lit ? PAL.ink : PAL.goldLite, "center");
+      ctx.fillStyle = "rgba(10, 8, 6, 0.72)";
+      roundRect(ctx, lock.x - 92, lock.y - 10, 42, 20, 6);
+      ctx.fill();
+      comicText(ctx, "LOCK", lock.x - 50, lock.y, 11, lock.lit ? PAL.goldLite : PAL.white, "right");
     }
     if (this.cfg.world === 3 && this.kickbackT > 0) {
       ctx.fillStyle = "rgba(62,240,255,0.42)";
-      ctx.fillRect(38, 736, 86, 68);
+      ctx.fillRect(38, 668, 78, 56);
       ink(ctx, 3);
-      ctx.strokeRect(38, 736, 86, 68);
-      comicText(ctx, "KICKBACK", 81, 760, 11, PAL.cyanLite, "center");
-      comicText(ctx, `${Math.ceil(this.kickbackT)}s`, 81, 782, 14, PAL.goldLite, "center");
+      ctx.strokeRect(38, 668, 78, 56);
+      comicText(ctx, "KICKBACK", 77, 688, 11, PAL.cyanLite, "center");
+      comicText(ctx, `${Math.ceil(this.kickbackT)}s`, 77, 708, 14, PAL.goldLite, "center");
     }
 
     for (const b of this.bumpers) {
@@ -1183,29 +1240,45 @@ export class PinballMode {
       });
     }
 
-    this.fx.draw(ctx);
+    this.fx.draw(ctx, 1 / Math.max(0.35, scale));
     ctx.restore();
 
-    const narrow = viewW < 520;
-    comicText(ctx, this.cfg.title, viewW / 2, narrow ? 128 : 78, 15, PAL.goldLite, "center");
-    comicText(ctx, `SCORE ${Math.floor(this.score)} / ${this.cfg.target}   ${this.orbitMult}X${this.multiball ? "  MULTIBALL" : ""}`, viewW / 2, narrow ? 148 : 96, 14, PAL.white, "center");
-    if (this.cfg.boss) {
-      comicText(ctx, `BOSS ${Math.max(0, this.bossHp)}`, narrow ? viewW / 2 : viewW - 16, narrow ? 188 : 58, 16, PAL.cyanLite, narrow ? "center" : "right");
+    const { padBot } = pinballChrome(viewW, viewH);
+    const frame = this.frame(viewW, viewH);
+    if (padBot > 40) {
+      ctx.fillStyle = "rgba(10, 8, 6, 0.92)";
+      ctx.fillRect(0, viewH - padBot, viewW, padBot);
     }
-    if (this.tilted) comicText(ctx, "TILT!", viewW / 2, viewH * 0.5, 42, PAL.crimsonLite, "center");
-    if (this.messageT > 0) comicText(ctx, this.message, viewW / 2, narrow ? 168 : 114, 16, PAL.cyanLite, "center");
-    if (!this.live && !this.drained) {
-      comicText(ctx, "HOLD SHOOT / SPACE  •  RELEASE TO LAUNCH", viewW / 2, viewH - 28, 13, PAL.white, "center");
-    } else if (this.skillWindow > 0 && !this.skillDone) {
-      comicText(ctx, `SKILL SHOT  ${this.skillWindow.toFixed(1)}s`, viewW / 2, viewH - 28, 13, PAL.goldLite, "center");
+    const banner = this.tilted ? "TILT!" : this.messageT > 0 ? this.message : "";
+    const hud = hudBarHeight(viewH);
+    const gap = frame.y - hud;
+    const bannerY = gap >= 20 ? hud + gap * 0.52 : frame.y + frame.h * 0.62;
+    if (banner) {
+      const urgent = banner === "TILT!" || banner === "DANGER!" || banner === "WARNING!";
+      const compact = viewW < 520 || viewH < 520;
+      const size = urgent ? (compact ? 26 : 34) : 16;
+      ctx.font = `900 ${size}px "Trebuchet MS", "Arial Black", Impact, sans-serif`;
+      const textW = Math.min(viewW - 28, Math.max(120, ctx.measureText(banner).width + 28));
+      roundRect(ctx, viewW / 2 - textW / 2, bannerY - (urgent ? 18 : 14), textW, urgent ? 36 : 28, 10);
+      ctx.fillStyle = "rgba(10, 8, 6, 0.82)";
+      ctx.fill();
+      comicTextFit(ctx, banner, viewW / 2, bannerY, size, viewW - 40, urgent ? PAL.crimsonLite : PAL.cyanLite, "center");
+    }
+    if (this.cfg.boss) {
+      comicText(ctx, `BOSS ${Math.max(0, this.bossHp)}`, viewW / 2, hud + 12, 13, PAL.cyanLite, "center");
+    }
+    const hintY = frame.y + frame.h + 14;
+    if (padBot <= 40 && !this.live && !this.drained) {
+      comicText(ctx, "HOLD LAUNCH  •  RELEASE TO SHOOT", viewW / 2, viewH - 16, 12, PAL.white, "center");
+    } else if (this.skillWindow > 0 && !this.skillDone && !banner) {
+      comicText(ctx, `SKILL SHOT  ${this.skillWindow.toFixed(1)}s`, viewW / 2, Math.min(viewH - padBot - 8, hintY), 12, PAL.goldLite, "center");
     }
 
-    const tiltY = narrow ? 108 : 78;
+    const tiltY = hud + 6;
     ctx.fillStyle = "#1a120c";
-    ctx.fillRect(16, tiltY, 90, 10);
+    ctx.fillRect(12, tiltY, 72, 8);
     ctx.fillStyle = this.tilt > 0.66 ? PAL.crimson : this.tilt > 0.33 ? PAL.gold : PAL.cyan;
-    ctx.fillRect(16, tiltY, 90 * this.tilt, 10);
-    comicText(ctx, "NUDGE", 16, tiltY - 8, 10, PAL.white, "left");
+    ctx.fillRect(12, tiltY, 72 * this.tilt, 8);
   }
 
   private drawSkillShot(ctx: CanvasRenderingContext2D): void {
@@ -1284,16 +1357,56 @@ export class PinballMode {
     ctx.fill();
   }
 
+  private guardStuck(ball: Ball, dt: number): void {
+    const moved = Math.hypot(this.bx - ball.lastX, this.by - ball.lastY);
+    const speed = Math.hypot(this.vx, this.vy);
+    if (moved < 1.4 && speed < 90) ball.stuckT += dt;
+    else ball.stuckT = 0;
+    ball.lastX = this.bx;
+    ball.lastY = this.by;
+    if (ball.stuckT < 0.38) return;
+    ball.stuckT = 0;
+    const towardCenter = this.bx < 384 ? 1 : -1;
+    this.vx += towardCenter * 160;
+    this.vy -= 280;
+    if (this.by > 900 && this.bx > 640) this.vy = -420;
+    if (!this.enteredPlay && this.bx > 650) {
+      this.vy = -520;
+      this.vx = -40;
+    }
+    ball.vx = this.vx;
+    ball.vy = this.vy;
+  }
+
   private drawSling(ctx: CanvasRenderingContext2D, pts: [number, number][], flash: boolean): void {
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
     ctx.lineTo(pts[1][0], pts[1][1]);
     ctx.lineTo(pts[2][0], pts[2][1]);
     ctx.closePath();
-    ctx.fillStyle = flash ? "rgba(255, 236, 150, 0.96)" : "rgba(196, 32, 52, 0.88)";
+    ctx.fillStyle = flash ? "rgba(255, 214, 92, 0.96)" : "rgba(176, 36, 52, 0.92)";
     ctx.fill();
-    ink(ctx, 3);
+    ink(ctx, 3.4);
     ctx.stroke();
+    ctx.save();
+    ctx.strokeStyle = flash ? "rgba(255, 248, 196, 0.98)" : "rgba(255, 92, 108, 0.95)";
+    ctx.lineWidth = flash ? 7 : 4.5;
+    ctx.lineCap = "round";
+    ctx.shadowColor = flash ? "rgba(255, 220, 90, 0.95)" : "rgba(255, 70, 90, 0.45)";
+    ctx.shadowBlur = flash ? 16 : 6;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(pts[1][0], pts[1][1]);
+    ctx.stroke();
+    ctx.restore();
+    for (const post of [pts[0], pts[1], pts[2]]) {
+      ctx.beginPath();
+      ctx.arc(post[0], post[1], 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = PAL.silver;
+      ctx.fill();
+      ink(ctx, 2);
+      ctx.stroke();
+    }
   }
 
   private drawBoneShield(ctx: CanvasRenderingContext2D, x: number, y: number): void {

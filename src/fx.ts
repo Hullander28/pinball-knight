@@ -22,6 +22,8 @@ export class Fx {
   particles: Particle[] = [];
   floaters: Floater[] = [];
   shake = 0;
+  shakeX = 0;
+  shakeY = 0;
   hitstop = 0;
   flash = 0;
 
@@ -96,6 +98,8 @@ export class Fx {
 
   update(dt: number): void {
     this.shake = Math.max(0, this.shake - dt * 28);
+    this.shakeX = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
+    this.shakeY = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
     this.hitstop = Math.max(0, this.hitstop - dt);
     this.flash = Math.max(0, this.flash - dt * 2);
     for (const p of this.particles) {
@@ -112,7 +116,7 @@ export class Fx {
     this.floaters = this.floaters.filter((f) => f.life > 0);
   }
 
-  draw(ctx: CanvasRenderingContext2D): void {
+  draw(ctx: CanvasRenderingContext2D, textScale = 1): void {
     for (const p of this.particles) {
       ctx.globalAlpha = Math.max(0, p.life / p.max);
       if (p.kind === "coin") {
@@ -131,11 +135,12 @@ export class Fx {
       }
     }
     ctx.globalAlpha = 1;
+    const size = 16 * textScale;
     for (const f of this.floaters) {
       ctx.globalAlpha = Math.max(0, f.life / 0.8);
-      ctx.font = '900 16px "Trebuchet MS", sans-serif';
+      ctx.font = `900 ${size}px "Trebuchet MS", sans-serif`;
       ctx.textAlign = "center";
-      ctx.lineWidth = 4;
+      ctx.lineWidth = Math.max(3, 4 * textScale);
       ctx.strokeStyle = "#1a120c";
       ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color;

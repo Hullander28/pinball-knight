@@ -102,6 +102,25 @@ export function comicText(
   ctx.fillText(text, x, y);
 }
 
+export function comicTextFit(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  size: number,
+  maxWidth: number,
+  fill = PAL.goldLite,
+  align: CanvasTextAlign = "center",
+): void {
+  let fitted = size;
+  ctx.font = `900 ${fitted}px "Trebuchet MS", "Arial Black", Impact, sans-serif`;
+  while (fitted > 9 && ctx.measureText(text).width > maxWidth) {
+    fitted -= 0.5;
+    ctx.font = `900 ${fitted}px "Trebuchet MS", "Arial Black", Impact, sans-serif`;
+  }
+  comicText(ctx, text, x, y, fitted, fill, align);
+}
+
 export function drawRampartBackdrop(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -388,6 +407,7 @@ export function drawKnight(
     drawSprite(ctx, "knight_ball.png", x, y - h * 0.5, h, {
       anchor: "center",
       rotation: spin,
+      fitContentHeight: true,
     });
     ctx.restore();
     return;
@@ -419,11 +439,10 @@ export function drawKnight(
   ctx.translate(x + facing * lunge, y);
   ctx.rotate(lean * facing);
   const sprite = knightSprite(pose, opts.runFrame ?? 0, moving, opts.air);
-  drawSprite(ctx, sprite, 0, 0, h * 1.02, {
+  drawSprite(ctx, sprite, 0, 0, h, {
     flip: knightFlip(facing),
     anchor: "feet",
-    scaleRef: "knight_run_1.png",
-    scaleY: knightScale(sprite),
+    lockKnightBody: true,
   });
 
   if (pose && pose.progress >= 0.18) drawSwordCrescent(ctx, h, facing, pose);
@@ -458,16 +477,6 @@ function knightSprite(
 function knightFlip(facing: number): boolean {
   // Idle, run, and swing frames are all drawn facing right.
   return facing < 0;
-}
-
-function knightScale(
-  sprite: (typeof RUN_FRAMES)[number] | (typeof SWING_FRAMES)[number] | "knight_run.png",
-): number {
-  // Swing exports are cropped tighter than the run cycle, so match helmet and boot size.
-  if (sprite === "knight_swing_1.png") return 1.2;
-  if (sprite === "knight_swing_2.png") return 1.32;
-  if (sprite === "knight_swing_3.png") return 1.16;
-  return 1;
 }
 
 function drawSwordCrescent(
