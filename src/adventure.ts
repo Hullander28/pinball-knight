@@ -22,6 +22,8 @@ import { Input } from "./input";
 export const KNIGHT_H = 72;
 export const BALL_H = 36;
 export const VIEW_H = KNIGHT_H / 0.115;
+export const ADVENTURE_ZOOM = 1.3;
+export const SLASH_DUR = 0.34;
 
 export interface AdventureResult {
   done: boolean;
@@ -248,6 +250,10 @@ export class AdventureMode {
   jumpBuf = 0;
   ball = false;
   slashT = 0;
+  slashDur = SLASH_DUR;
+  slashCombo = 1;
+  slashAir = false;
+  slashStruck = false;
   bashT = 0;
   combo = 0;
   comboWindow = 0;
@@ -256,6 +262,7 @@ export class AdventureMode {
   spin = 0;
   trail: { x: number; y: number }[] = [];
   camX = 0;
+  camY = 0;
   time = 0;
   coinsGot = 0;
   scoreGot = 0;
@@ -285,12 +292,14 @@ export class AdventureMode {
     this.stage = stageId === 1 ? stage1() : stage2();
     this.px = this.stage.spawnX;
     this.py = this.stage.ground;
+    this.camX = Math.max(0, this.px - 180);
+    this.camY = Math.max(0, Math.min(VIEW_H - VIEW_H / ADVENTURE_ZOOM, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.78));
     this.hurtT = 1.2;
     this.gateOpen = stageId === 1;
     if (stageId === 2) this.gateOpen = false;
   }
 
-  update(dt: number, input: Input, viewW: number): AdventureResult {
+  update(dt: number, input: Input, viewW: number, viewH = VIEW_H / ADVENTURE_ZOOM): AdventureResult {
     this.time += dt;
     if (this.fx.hitstop > 0) {
       this.fx.update(dt);
@@ -345,11 +354,20 @@ export class AdventureMode {
       this.jumpBuf = 0;
     }
 
-    if (input.slashPressed && this.slashT <= 0 && !this.ball) {
+    const slashProgress = this.slashT > 0 ? 1 - this.slashT / this.slashDur : 1;
+    const canChain = this.slashT <= 0 || slashProgress >= 0.62;
+    if (input.slashPressed && canChain && !this.ball) {
       this.combo = this.comboWindow > 0 ? (this.combo % 3) + 1 : 1;
-      this.comboWindow = 0.38;
-      this.slashT = 0.16;
+      this.comboWindow = 0.52;
+      this.slashDur = SLASH_DUR;
+      this.slashT = this.slashDur;
+      this.slashCombo = this.combo;
+      this.slashAir = !this.onGround;
+      this.slashStruck = false;
       this.audio.slash();
+    }
+    if (this.slashT > 0 && !this.slashStruck && 1 - this.slashT / this.slashDur >= 0.24) {
+      this.slashStruck = true;
       this.trySlash(false);
     }
     if (input.bashPressed && this.bashT <= 0 && !this.ball) {
@@ -378,9 +396,16 @@ export class AdventureMode {
 
     if (this.py > this.stage.ground + 180) this.kill();
 
-    const targetCam = this.px - viewW * 0.38;
-    this.camX += (targetCam - this.camX) * Math.min(1, dt * 6);
-    this.camX = Math.max(0, Math.min(this.stage.width - viewW, this.camX));
+    const lookAhead = this.facing * Math.min(96, viewW * 0.14);
+    const targetCamX = this.px + lookAhead - viewW * 0.42;
+    const targetCamY = this.py - viewH * 0.78;
+    const follow = Math.min(1, dt * 7);
+    this.camX += (targetCamX - this.camX) * follow;
+    this.camY += (targetCamY - this.camY) * follow;
+    const maxCamX = Math.max(0, this.stage.width - viewW);
+    const maxCamY = Math.max(0, VIEW_H - viewH);
+    this.camX = Math.max(0, Math.min(maxCamX, this.camX));
+    this.camY = Math.max(0, Math.min(maxCamY, this.camY));
 
     if (this.px > this.stage.gateX - 20 && this.gateOpen && !this.stage.boss) {
       this.finished = true;
@@ -534,11 +559,10 @@ export class AdventureMode {
         hit = true;
       }
     }
-    if (!this.onGround && this.vy > 40) {
-      // downward bounce-slash
+    if (this.slashAir) {
       for (const e of this.stage.enemies) {
         if (!e.alive) continue;
-        if (Math.abs(e.x - this.px) < 36 && this.py < e.y && this.py > e.y - 70) {
+        if (Math.abs(e.x - this.px) < 40 && this.py < e.y + 8 && this.py > e.y - 78) {
           this.hurtEnemy(e, dmg, false);
           this.vy = -520;
           hit = true;
@@ -546,9 +570,10 @@ export class AdventureMode {
       }
     }
     if (hit) {
-      this.fx.punch(7, 0.045);
-      this.fx.stars(hx, hy, 4);
-    } else if (this.slashT > 0.1) {
+      this.fx.punch(9, 0.07);
+      this.fx.stars(hx, hy, 6);
+      this.fx.burst(hx, hy, PAL.cyanLite, 8, 180);
+    } else if (!bash) {
       this.fx.burst(hx, hy, PAL.cyan, 4, 120);
     }
   }
@@ -695,25 +720,25 @@ export class AdventureMode {
   }
 
   draw(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
-    const scale = viewH / VIEW_H;
+    const scale = (viewH / VIEW_H) * ADVENTURE_ZOOM;
     ctx.save();
     const shakeX = (Math.random() - 0.5) * this.fx.shake;
     const shakeY = (Math.random() - 0.5) * this.fx.shake;
     ctx.translate(shakeX, shakeY);
     ctx.scale(scale, scale);
     const vw = viewW / scale;
-    const vh = VIEW_H;
+    const vh = viewH / scale;
 
-    drawRampartBackdrop(ctx, vw + 40, vh, this.camX * 0.28, false);
+    drawRampartBackdrop(ctx, vw + 40, vh + 40, this.camX * 0.28, false);
     ctx.fillStyle = "rgba(18, 12, 8, 0.18)";
     ctx.fillRect(0, 0, vw, vh);
 
     ctx.save();
-    ctx.translate(-this.camX, 0);
+    ctx.translate(-this.camX, -this.camY);
 
     for (const p of this.stage.platforms) {
       if (p.y >= this.stage.ground) {
-        drawStoneBlock(ctx, p.x, p.y - 8, p.w, Math.max(56, vh - p.y + 36));
+        drawStoneBlock(ctx, p.x, p.y - 8, p.w, Math.max(96, VIEW_H - p.y + 80));
       } else if (p.oneWay) {
         drawWoodBlock(ctx, p.x, p.y, p.w, Math.max(16, p.h));
       } else {
@@ -782,18 +807,26 @@ export class AdventureMode {
     drawKnight(ctx, this.px, this.py, this.ball ? BALL_H : KNIGHT_H, this.facing, this.time, {
       ball: this.ball,
       walk: this.walk,
-      slash: this.slashT / 0.16,
+      slash: this.slashT > 0 ? this.slashT / this.slashDur : 0,
       bash: this.bashT,
       hurt: this.hurtT > 0,
       air: !this.onGround,
       spin: this.spin,
       vx: this.vx,
+      slashPose:
+        this.slashT > 0
+          ? {
+              progress: 1 - this.slashT / this.slashDur,
+              combo: this.slashCombo,
+              air: this.slashAir,
+            }
+          : null,
     });
 
     this.fx.draw(ctx);
     ctx.restore();
 
-    if (vw > 520) comicText(ctx, this.stage.name, 16, 22, 16, PAL.goldLite, "left");
+    if (vw > 520) comicText(ctx, this.stage.name, 64, 22, 16, PAL.goldLite, "left");
     if (this.messageT > 0) comicText(ctx, this.message, vw / 2, 70, 18, PAL.cyanLite, "center");
     if (this.fx.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${this.fx.flash * 0.35})`;

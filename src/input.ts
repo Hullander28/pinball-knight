@@ -1,3 +1,5 @@
+import type { ControlSettings, KeyAction } from "./controls";
+
 export type ControlMode = "adventure" | "pinball" | "menu";
 
 export class Input {
@@ -31,8 +33,20 @@ export class Input {
 
   usingTouch = false;
   mode: ControlMode = "menu";
+  blocked = false;
 
   private keys = new Set<string>();
+  private latched = {
+    jump: false,
+    slash: false,
+    bash: false,
+    ball: false,
+    confirm: false,
+    pause: false,
+    mute: false,
+    nudge: false,
+    coin: false,
+  };
   private prev = {
     jump: false,
     slash: false,
@@ -47,9 +61,11 @@ export class Input {
   };
   private touchRoot: HTMLElement;
   private pointers = new Map<number, { x: number; y: number }>();
+  private settings: ControlSettings;
 
-  constructor(touchRoot: HTMLElement) {
+  constructor(touchRoot: HTMLElement, settings: ControlSettings) {
     this.touchRoot = touchRoot;
+    this.settings = settings;
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.clearAll);
@@ -65,6 +81,11 @@ export class Input {
     );
   }
 
+  setSettings(settings: ControlSettings): void {
+    this.settings = settings;
+    this.renderTouch();
+  }
+
   setMode(mode: ControlMode): void {
     this.mode = mode;
     this.renderTouch();
@@ -76,15 +97,39 @@ export class Input {
   }
 
   beginFrame(): void {
-    this.jumpPressed = this.jump && !this.prev.jump;
-    this.slashPressed = this.slash && !this.prev.slash;
-    this.bashPressed = this.bash && !this.prev.bash;
-    this.ballPressed = this.ball && !this.prev.ball;
-    this.confirmPressed = this.confirm && !this.prev.confirm;
-    this.pausePressed = this.pause && !this.prev.pause;
-    this.mutePressed = this.mute && !this.prev.mute;
-    this.nudgePressed = this.nudge && !this.prev.nudge;
-    this.coinPressed = this.coin && !this.prev.coin;
+    if (this.blocked) {
+      this.jumpPressed = false;
+      this.slashPressed = false;
+      this.bashPressed = false;
+      this.ballPressed = false;
+      this.confirmPressed = false;
+      this.pausePressed = false;
+      this.mutePressed = false;
+      this.nudgePressed = false;
+      this.coinPressed = false;
+      this.plungerReleased = false;
+      return;
+    }
+    this.jumpPressed = this.latched.jump || (this.jump && !this.prev.jump);
+    this.slashPressed = this.latched.slash || (this.slash && !this.prev.slash);
+    this.bashPressed = this.latched.bash || (this.bash && !this.prev.bash);
+    this.ballPressed = this.latched.ball || (this.ball && !this.prev.ball);
+    this.confirmPressed = this.latched.confirm || (this.confirm && !this.prev.confirm);
+    this.pausePressed = this.latched.pause || (this.pause && !this.prev.pause);
+    this.mutePressed = this.latched.mute || (this.mute && !this.prev.mute);
+    this.nudgePressed = this.latched.nudge || (this.nudge && !this.prev.nudge);
+    this.coinPressed = this.latched.coin || (this.coin && !this.prev.coin);
+    this.latched = {
+      jump: false,
+      slash: false,
+      bash: false,
+      ball: false,
+      confirm: false,
+      pause: false,
+      mute: false,
+      nudge: false,
+      coin: false,
+    };
     this.plungerReleased = !this.plunger && this.prev.plunger;
     this.prev = {
       jump: this.jump,
@@ -101,18 +146,58 @@ export class Input {
   }
 
   endFrame(): void {
+    if (this.blocked) {
+      this.confirm = false;
+      this.pause = false;
+      this.mute = false;
+      this.coin = false;
+      return;
+    }
     this.confirm = this.keys.has("Enter") || this.keys.has("Space");
     this.pause = this.keys.has("Escape") || this.keys.has("KeyP");
     this.mute = this.keys.has("KeyM");
     this.coin = this.keys.has("KeyC") && this.mode === "menu";
   }
 
+  private held(action: KeyAction): boolean {
+    return this.settings.keys[action].some((code) => this.keys.has(code));
+  }
+
+  private latchPresses(before: Record<string, boolean>): void {
+    if (this.jump && !before.jump) this.latched.jump = true;
+    if (this.slash && !before.slash) this.latched.slash = true;
+    if (this.bash && !before.bash) this.latched.bash = true;
+    if (this.ball && !before.ball) this.latched.ball = true;
+    if (this.confirm && !before.confirm) this.latched.confirm = true;
+    if (this.pause && !before.pause) this.latched.pause = true;
+    if (this.mute && !before.mute) this.latched.mute = true;
+    if (this.nudge && !before.nudge) this.latched.nudge = true;
+    if (this.coin && !before.coin) this.latched.coin = true;
+  }
+
+  private snapshotPresses(): Record<string, boolean> {
+    return {
+      jump: this.jump,
+      slash: this.slash,
+      bash: this.bash,
+      ball: this.ball,
+      confirm: this.confirm,
+      pause: this.pause,
+      mute: this.mute,
+      nudge: this.nudge,
+      coin: this.coin,
+    };
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (this.blocked) return;
+    const before = this.snapshotPresses();
     this.keys.add(e.code);
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
       e.preventDefault();
     }
     this.syncKeys();
+    this.latchPresses(before);
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
@@ -129,18 +214,16 @@ export class Input {
   };
 
   private syncKeys(): void {
-    const k = this.keys;
     const adventure = this.mode !== "pinball";
-    this.left = k.has("ArrowLeft") || k.has("KeyA");
-    this.right = k.has("ArrowRight") || k.has("KeyD");
-    this.up = k.has("ArrowUp") || k.has("KeyW");
-    this.down = k.has("ArrowDown") || k.has("KeyS");
-    this.jump = k.has("Space") || k.has("KeyZ") && false;
+    this.left = this.held("left");
+    this.right = this.held("right");
+    this.up = this.keys.has("ArrowUp") || this.keys.has("KeyW");
+    this.down = this.keys.has("ArrowDown") || this.keys.has("KeyS");
     if (adventure) {
-      this.jump = k.has("Space");
-      this.slash = k.has("KeyZ") || k.has("KeyJ");
-      this.bash = k.has("KeyC") || k.has("KeyL");
-      this.ball = k.has("KeyX") || k.has("KeyK") || k.has("ArrowDown") || k.has("KeyS");
+      this.jump = this.held("jump");
+      this.slash = this.held("slash");
+      this.bash = this.held("bash");
+      this.ball = this.held("ball");
       this.flipL = false;
       this.flipR = false;
       this.plunger = false;
@@ -150,15 +233,15 @@ export class Input {
       this.slash = false;
       this.bash = false;
       this.ball = false;
-      this.flipL = k.has("KeyA") || k.has("ArrowLeft") || k.has("ShiftLeft");
-      this.flipR = k.has("KeyD") || k.has("ArrowRight") || k.has("ShiftRight") || k.has("Slash");
-      this.plunger = k.has("Space") || k.has("ArrowDown") || k.has("KeyS");
-      this.nudge = k.has("ArrowUp") || k.has("KeyW");
+      this.flipL = this.held("flipL");
+      this.flipR = this.held("flipR");
+      this.plunger = this.held("plunger");
+      this.nudge = this.held("nudge");
     }
-    this.confirm = k.has("Enter") || (this.mode === "menu" && k.has("Space"));
-    this.pause = k.has("Escape") || k.has("KeyP");
-    this.mute = k.has("KeyM");
-    this.coin = k.has("KeyI") || (this.mode === "menu" && k.has("KeyC"));
+    this.confirm = this.keys.has("Enter") || (this.mode === "menu" && this.keys.has("Space"));
+    this.pause = this.keys.has("Escape") || this.keys.has("KeyP");
+    this.mute = this.keys.has("KeyM");
+    this.coin = this.keys.has("KeyI") || (this.mode === "menu" && this.keys.has("KeyC"));
     this.applyTouchFlags();
   }
 
@@ -184,14 +267,17 @@ export class Input {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (this.blocked) return;
     const target = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
     if (!target) return;
     e.preventDefault();
     this.usingTouch = true;
+    const before = this.snapshotPresses();
     target.dataset.held = "1";
     target.setPointerCapture?.(e.pointerId);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.syncKeys();
+    this.latchPresses(before);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -203,7 +289,7 @@ export class Input {
   };
 
   handleCanvasPointer(e: PointerEvent, canvas: HTMLCanvasElement, down: boolean): void {
-    if (this.mode !== "pinball") return;
+    if (this.blocked || this.mode !== "pinball") return;
     if ((e.target as HTMLElement).closest?.("[data-act]")) return;
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -216,6 +302,13 @@ export class Input {
     }
   }
 
+  private place(id: string, layout: "adventure" | "pinball"): string {
+    const pos = this.settings[layout][id];
+    const size = this.settings.touchSize;
+    const opacity = this.settings.touchOpacity;
+    return `left:${pos.x}%;top:${pos.y}%;right:auto;bottom:auto;transform:translate(-50%,-50%) scale(${size});opacity:${opacity}`;
+  }
+
   private renderTouch(): void {
     const mutePause = `
       <button class="btn pause" data-act="pause">II</button>
@@ -224,25 +317,25 @@ export class Input {
     if (this.mode === "adventure") {
       this.touchRoot.innerHTML = `
         ${mutePause}
-        <button class="btn flip-l" data-act="left">LEFT</button>
-        <button class="btn jump" data-act="jump">JUMP</button>
-        <button class="btn slash" data-act="slash">SLASH</button>
-        <button class="btn ball" data-act="ball">BALL</button>
-        <button class="btn bash" data-act="bash">BASH</button>
-        <button class="btn" data-act="right" style="left:max(112px, env(safe-area-inset-left));bottom:max(16px, env(safe-area-inset-bottom));width:72px;height:72px;border-radius:50%;">RIGHT</button>
+        <button class="btn move" data-act="left" style="${this.place("left", "adventure")}">LEFT</button>
+        <button class="btn move" data-act="right" style="${this.place("right", "adventure")}">RIGHT</button>
+        <button class="btn jump" data-act="jump" style="${this.place("jump", "adventure")}">JUMP</button>
+        <button class="btn slash" data-act="slash" style="${this.place("slash", "adventure")}">SLASH</button>
+        <button class="btn ball" data-act="ball" style="${this.place("ball", "adventure")}">BALL</button>
+        <button class="btn bash" data-act="bash" style="${this.place("bash", "adventure")}">BASH</button>
       `;
     } else if (this.mode === "pinball") {
       this.touchRoot.innerHTML = `
         ${mutePause}
-        <button class="btn flip-l" data-act="flipL">LEFT</button>
-        <button class="btn flip-r" data-act="flipR">RIGHT</button>
-        <button class="btn plunger" data-act="plunger">SHOOT</button>
-        <button class="btn nudge" data-act="nudge">NUDGE</button>
+        <button class="btn flip-l" data-act="flipL" style="${this.place("flipL", "pinball")}">LEFT</button>
+        <button class="btn flip-r" data-act="flipR" style="${this.place("flipR", "pinball")}">RIGHT</button>
+        <button class="btn plunger" data-act="plunger" style="${this.place("plunger", "pinball")}">SHOOT</button>
+        <button class="btn nudge" data-act="nudge" style="${this.place("nudge", "pinball")}">NUDGE</button>
       `;
     } else {
       this.touchRoot.innerHTML = `
         ${mutePause}
-        <button class="btn jump" data-act="confirm" style="right:50%;transform:translateX(50%);bottom:28px;min-width:160px;height:56px;">START</button>
+        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);min-width:160px;height:56px;opacity:${this.settings.touchOpacity}">START</button>
       `;
     }
   }

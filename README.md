@@ -21,8 +21,10 @@ The production build uses relative asset paths, so the same `dist` folder can be
 
 **Mobile:** on-screen pads. Pinball also accepts left/right screen-half taps.
 
+Open **Controls** on the title screen, or the gear button during play, to resize and drag touch pads, swap hands, and rebind keys. Those choices are saved in the browser.
+
 ## Proportions
 
-- Standing knight is about 11.5% of viewport height.
+- The on-foot camera is zoomed 30%, so the standing knight reads at about 15% of viewport height.
 - Ball-Up shrinks to about half standing height so low tunnels are roll-only.
 - Pinball ball diameter is about 4.5% of playfield width.

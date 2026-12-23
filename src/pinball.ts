@@ -622,15 +622,24 @@ export class PinballMode {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+  frame(viewW: number, viewH: number): { x: number; y: number; w: number; h: number } {
     const short = viewH < 520;
     const padTop = short ? 34 : 62;
     const padBot = short ? 14 : viewW < 700 ? 118 : 28;
     const availH = viewH - padTop - padBot;
     const availW = viewW < viewH ? viewW * 0.98 : Math.min(viewW * 0.46, availH * (TABLE_W / TABLE_H));
     const scale = Math.min(availW / TABLE_W, availH / TABLE_H);
-    const ox = (viewW - TABLE_W * scale) / 2;
-    const oy = padTop + (availH - TABLE_H * scale) / 2;
+    return {
+      x: (viewW - TABLE_W * scale) / 2,
+      y: padTop + (availH - TABLE_H * scale) / 2,
+      w: TABLE_W * scale,
+      h: TABLE_H * scale,
+    };
+  }
+
+  draw(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    const { x: ox, y: oy, w } = this.frame(viewW, viewH);
+    const scale = w / TABLE_W;
 
     drawRampartBackdrop(ctx, viewW, viewH, this.time * 12, true);
 

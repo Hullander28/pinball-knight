@@ -238,6 +238,18 @@ export function drawChest(
   }
 }
 
+export interface SlashPose {
+  progress: number;
+  combo: number;
+  air: boolean;
+}
+
+export function slashPhase(progress: number): "windup" | "strike" | "follow" {
+  if (progress < 0.22) return "windup";
+  if (progress < 0.58) return "strike";
+  return "follow";
+}
+
 export function drawKnight(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -254,6 +266,7 @@ export function drawKnight(
     air: boolean;
     spin?: number;
     vx?: number;
+    slashPose?: SlashPose | null;
   },
 ): void {
   ctx.save();
@@ -269,32 +282,57 @@ export function drawKnight(
     return;
   }
 
+  const pose = opts.slashPose ?? (opts.slash > 0 ? { progress: 1 - opts.slash, combo: 2, air: false } : null);
   const moving = Math.abs(opts.vx ?? 0) > 20 || opts.walk > 0;
-  const bob = opts.air ? 0 : Math.sin(opts.walk * 12) * h * 0.035;
-  const lean = opts.air
+  const bob = opts.air || pose ? 0 : Math.sin(opts.walk * 12) * h * 0.035;
+  let lean = opts.air
     ? Math.max(-0.28, Math.min(0.28, (opts.vx ?? 0) * 0.0007))
     : moving
       ? facing * 0.08
       : 0;
-  const slash = opts.slash > 0;
-  ctx.translate(x, y + bob);
-  ctx.rotate(lean * facing);
-  const sprite = slash ? "knight_slash.png" : "knight_run.png";
-  drawSprite(ctx, sprite, 0, 0, h * 1.02, { flip: facing < 0, anchor: "feet" });
+  let scaleX = 1;
+  let scaleY = 1;
+  let lunge = 0;
+  let bladeRot = 0;
 
-  if (slash) {
-    ctx.save();
-    ctx.scale(facing, 1);
-    ctx.strokeStyle = "rgba(62,240,255,0.95)";
-    ctx.lineWidth = Math.max(4, h * 0.08);
-    ctx.beginPath();
-    ctx.arc(h * 0.12, -h * 0.48, h * 0.52, -1.15, 0.9);
-    ctx.stroke();
-    ctx.strokeStyle = PAL.cyanLite;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
+  if (pose) {
+    const phase = slashPhase(pose.progress);
+    if (phase === "windup") {
+      const u = pose.progress / 0.22;
+      lean = -0.28 * u;
+      scaleX = 1 - 0.08 * u;
+      scaleY = 1 + 0.08 * u;
+      lunge = -h * 0.06 * u;
+      bladeRot = pose.air ? -0.35 : pose.combo === 3 ? 0.45 : pose.combo === 1 ? -0.85 : -0.2;
+    } else if (phase === "strike") {
+      const u = (pose.progress - 0.22) / 0.36;
+      lean = -0.28 + 0.52 * u;
+      scaleX = 0.92 + 0.28 * u;
+      scaleY = 1.08 - 0.22 * u;
+      lunge = -h * 0.06 + h * 0.2 * u;
+      bladeRot = swingAngle(pose, u);
+    } else {
+      const u = (pose.progress - 0.58) / 0.42;
+      const ease = 1 - u;
+      lean = 0.24 * ease;
+      scaleX = 1.2 - 0.2 * u;
+      scaleY = 0.86 + 0.14 * u;
+      lunge = h * 0.14 * ease;
+      bladeRot = swingAngle(pose, 1) * ease;
+    }
   }
+
+  ctx.translate(x + facing * lunge, y + bob);
+  ctx.rotate(lean * facing);
+  ctx.scale(scaleX, scaleY);
+  const sprite = pose && pose.progress >= 0.16 ? "knight_slash.png" : "knight_run.png";
+  drawSprite(ctx, sprite, 0, 0, h * 1.02, {
+    flip: facing < 0,
+    anchor: "feet",
+    rotation: bladeRot * facing,
+  });
+
+  if (pose && pose.progress >= 0.18) drawSwordCrescent(ctx, h, facing, pose);
   if (opts.bash > 0) {
     ctx.strokeStyle = "rgba(255, 229, 138, 0.9)";
     ctx.lineWidth = 3;
@@ -303,6 +341,46 @@ export function drawKnight(
     ctx.stroke();
   }
   ctx.restore();
+}
+
+function swingAngle(pose: SlashPose, u: number): number {
+  if (pose.air) return -0.4 + 1.35 * u;
+  if (pose.combo === 1) return -0.95 + 1.15 * u;
+  if (pose.combo === 3) return 0.55 - 1.25 * u;
+  return -0.15 + 0.45 * u;
+}
+
+function drawSwordCrescent(
+  ctx: CanvasRenderingContext2D,
+  h: number,
+  facing: number,
+  pose: SlashPose,
+): void {
+  const phase = slashPhase(pose.progress);
+  const sweep = phase === "strike" ? (pose.progress - 0.22) / 0.36 : phase === "follow" ? 1 : 0;
+  if (sweep <= 0) return;
+  const fade = phase === "follow" ? Math.max(0, 1 - (pose.progress - 0.58) / 0.42) : 1;
+  const arc = crescentArc(pose);
+  const end = arc.start + (arc.end - arc.start) * Math.min(1, sweep);
+  ctx.save();
+  ctx.scale(facing, 1);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = `rgba(62,240,255,${0.35 + 0.6 * fade})`;
+  ctx.lineWidth = Math.max(7, h * 0.16);
+  ctx.beginPath();
+  ctx.arc(h * 0.08, -h * 0.46, h * 0.62, arc.start, end, arc.end < arc.start);
+  ctx.stroke();
+  ctx.strokeStyle = `rgba(232,252,255,${0.85 * fade})`;
+  ctx.lineWidth = Math.max(2.5, h * 0.045);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function crescentArc(pose: SlashPose): { start: number; end: number } {
+  if (pose.air) return { start: -1.35, end: 1.15 };
+  if (pose.combo === 1) return { start: -2.35, end: -0.15 };
+  if (pose.combo === 3) return { start: 1.15, end: -1.55 };
+  return { start: -0.85, end: 0.95 };
 }
 
 export function drawSkeleton(

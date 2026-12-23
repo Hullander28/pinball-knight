@@ -1,7 +1,8 @@
 import { AudioBus } from "./audio";
-import { AdventureMode, BALL_H, KNIGHT_H, VIEW_H } from "./adventure";
+import { ADVENTURE_ZOOM, AdventureMode, BALL_H, KNIGHT_H, VIEW_H } from "./adventure";
 import { assetsReady } from "./assets";
-import { PAL, comicText, drawKnight, drawRampartBackdrop, drawSprite } from "./draw";
+import { ControlsUi } from "./controlsUi";
+import { PAL, comicText, drawKnight, drawRampartBackdrop, drawSprite, slashPhase } from "./draw";
 import { Input } from "./input";
 import { BALL_DIAMETER, PinballMode, TABLE_W } from "./pinball";
 
@@ -59,6 +60,10 @@ export class Game {
   private pinballScoreBank = 0;
   private victoryStats = { score: 0, coins: 0 };
   private shopMoveLock = 0;
+  private controls: ControlsUi;
+  private controlsFrom: Scene | null = null;
+  private titleControls: HTMLButtonElement;
+  private hudGear: HTMLButtonElement;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -67,7 +72,17 @@ export class Game {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas unsupported");
     this.ctx = ctx;
-    this.input = new Input(touchRoot);
+    const host = document.querySelector<HTMLElement>("#app") ?? document.body;
+    this.controls = new ControlsUi(
+      host,
+      (settings) => this.input.setSettings(settings),
+      (open) => this.onControlsOpen(open),
+    );
+    this.input = new Input(touchRoot, this.controls.current());
+    this.titleControls = this.makeHudButton("title-controls", "CONTROLS");
+    this.hudGear = this.makeHudButton("hud-gear", "⚙");
+    this.titleControls.addEventListener("click", () => this.openControls());
+    this.hudGear.addEventListener("click", () => this.openControls());
     this.resize();
     window.addEventListener("resize", () => this.resize());
     const unlock = () => this.audio.unlock();
@@ -141,6 +156,10 @@ export class Game {
       this.audio.toggleMute();
       this.audio.ui();
     }
+    if (this.controls.isOpen()) {
+      this.syncChrome();
+      return;
+    }
     if (this.input.pausePressed && this.scene !== "title" && this.scene !== "gameover" && this.scene !== "victory") {
       if (this.scene === "pause") this.scene = this.prevScene;
       else {
@@ -179,9 +198,11 @@ export class Game {
     }
 
     if ((this.scene === "stage1" || this.scene === "stage2") && this.adventure) {
-      const viewW = this.w / (this.h / VIEW_H);
+      const scale = (this.h / VIEW_H) * ADVENTURE_ZOOM;
+      const viewW = this.w / scale;
+      const viewH = this.h / scale;
       if (this.demo === "ballup") this.input.ball = true;
-      const res = this.adventure.update(dt, this.input, viewW);
+      const res = this.adventure.update(dt, this.input, viewW, viewH);
       this.coins += res.coins;
       this.score += res.score;
       this.adventure.coinsGot = 0;
@@ -337,6 +358,44 @@ export class Game {
     else this.input.setMode("menu");
     const touch = this.input.usingTouch || matchMedia("(pointer: coarse)").matches;
     this.input.showTouch(touch);
+    this.syncChrome();
+  }
+
+  private makeHudButton(id: string, label: string): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.id = id;
+    button.type = "button";
+    button.textContent = label;
+    document.querySelector("#app")?.appendChild(button);
+    return button;
+  }
+
+  private syncChrome(): void {
+    const playing = this.scene !== "title" && this.scene !== "gameover" && this.scene !== "victory";
+    this.titleControls.hidden = this.scene !== "title" || this.controls.isOpen();
+    this.hudGear.hidden = !playing || this.controls.isOpen();
+  }
+
+  private openControls(): void {
+    if (this.controls.isOpen()) return;
+    this.controlsFrom = this.scene;
+    const pinballScene = this.scene === "pinball1" || this.scene === "bossPinball" || this.prevScene === "pinball1" || this.prevScene === "bossPinball";
+    if (this.scene !== "title" && this.scene !== "pause" && this.scene !== "shop") {
+      this.prevScene = this.scene;
+      this.scene = "pause";
+    }
+    this.input.blocked = true;
+    this.controls.show(pinballScene ? "pinball" : "adventure");
+    this.syncControls();
+  }
+
+  private onControlsOpen(open: boolean): void {
+    this.input.blocked = open;
+    if (!open && this.controlsFrom && this.controlsFrom !== "pause" && this.controlsFrom !== "title" && this.controlsFrom !== "shop") {
+      this.scene = this.controlsFrom;
+    }
+    this.controlsFrom = null;
+    this.syncControls();
   }
 
   private draw(): void {
@@ -357,6 +416,7 @@ export class Game {
 
     if (this.scene !== "title") this.drawHud();
     if (this.toastT > 0) comicText(ctx, this.toast, this.w / 2, 72, 16, PAL.cyanLite, "center");
+    this.syncChrome();
   }
 
   private drawPlay(): void {
@@ -369,13 +429,16 @@ export class Game {
 
   private drawHud(): void {
     const ctx = this.ctx;
-    const hudY = this.w < 520 ? 52 : 50;
-    comicText(ctx, `LIVES ${this.lives}`, 14, hudY, 13, PAL.white, "left");
-    comicText(ctx, `COINS ${this.coins}`, 108, hudY, 13, PAL.goldLite, "left");
-    if (this.scene !== "pinball1" && this.scene !== "bossPinball" && this.prevScene !== "pinball1" && this.prevScene !== "bossPinball") {
-      comicText(ctx, `SCORE ${this.score}`, Math.min(this.w * 0.5, this.w - 90), hudY, 13, PAL.white, "center");
+    const narrow = this.w < 520;
+    const hudY = narrow ? 58 : 50;
+    const hudLeft = 64;
+    comicText(ctx, `LIVES ${this.lives}`, hudLeft, hudY, 13, PAL.white, "left");
+    comicText(ctx, `COINS ${this.coins}`, narrow ? hudLeft : 168, narrow ? hudY + 18 : hudY, 13, PAL.goldLite, "left");
+    const pinballHud = this.scene === "pinball1" || this.scene === "bossPinball" || this.prevScene === "pinball1" || this.prevScene === "bossPinball";
+    if (!pinballHud) {
+      comicText(ctx, `SCORE ${this.score}`, narrow ? this.w - 16 : Math.min(this.w * 0.55, this.w - 120), hudY, 13, PAL.white, narrow ? "right" : "center");
     }
-    comicText(ctx, this.audio.muted ? "MUTED" : "M MUTE", this.w - 14, 18, 12, PAL.white, "right");
+    if (!narrow) comicText(ctx, this.audio.muted ? "MUTED" : "M MUTE", this.w - 130, 18, 12, PAL.white, "right");
   }
 
   private drawTitle(): void {
@@ -399,7 +462,7 @@ export class Game {
     comicText(ctx, "PINBALL KNIGHT", this.w / 2, this.h * 0.2, Math.min(56, this.w * 0.08), PAL.goldLite, "center");
     comicText(ctx, "RAMPARTS  •  BALL-UP  •  COURTYARD PINBALL", this.w / 2, this.h * 0.3, 16, PAL.white, "center");
     comicText(ctx, "PRESS START  /  TAP  /  ENTER", this.w / 2, this.h * 0.4, 18, PAL.cyanLite, "center");
-    comicText(ctx, "Gameplay knight is sized for sightlines — about 12% of screen height", this.w / 2, this.h * 0.8, 13, PAL.ink, "center");
+    comicText(ctx, "Adventure camera is zoomed in 30% so the comic art reads on a phone", this.w / 2, this.h * 0.8, 13, PAL.ink, "center");
     comicText(ctx, "DESKTOP: WASD/ARROWS  SPACE JUMP  Z SLASH  X BALL", this.w / 2, this.h * 0.87, 13, PAL.ink, "center");
     comicText(ctx, "PINBALL: A/D FLIPPERS  SPACE PLUNGER  W NUDGE", this.w / 2, this.h * 0.92, 13, PAL.ink, "center");
   }
@@ -447,16 +510,34 @@ export class Game {
   private exposeMetrics(): void {
     const api = {
       metrics: () => {
-        const knightScreen = this.h * (KNIGHT_H / VIEW_H);
-        const ballScreen = this.h * (BALL_H / VIEW_H);
+        const knightScreen = this.h * (KNIGHT_H / VIEW_H) * ADVENTURE_ZOOM;
+        const ballScreen = this.h * (BALL_H / VIEW_H) * ADVENTURE_ZOOM;
+        const slashProgress = this.adventure && this.adventure.slashT > 0 ? 1 - this.adventure.slashT / this.adventure.slashDur : 0;
+        const pinballFrame = this.pinball ? this.pinball.frame(this.w, this.h) : null;
         return {
           scene: this.scene,
           viewW: this.w,
           viewH: this.h,
+          adventureZoom: ADVENTURE_ZOOM,
           knightHeightPx: knightScreen,
           knightPctOfView: knightScreen / this.h,
           ballUpHeightPx: ballScreen,
           ballUpPctOfStanding: BALL_H / KNIGHT_H,
+          camX: this.adventure?.camX ?? 0,
+          camY: this.adventure?.camY ?? 0,
+          slash: this.adventure
+            ? {
+                active: this.adventure.slashT > 0,
+                progress: slashProgress,
+                phase: this.adventure.slashT > 0 ? slashPhase(slashProgress) : "idle",
+                combo: this.adventure.slashCombo,
+                air: this.adventure.slashAir,
+                hitstop: this.adventure.fx.hitstop,
+              }
+            : null,
+          controlsOpen: this.controls.isOpen(),
+          touchSize: this.controls.current().touchSize,
+          pinballFrame,
           pinballBallDiameterTable: BALL_DIAMETER,
           pinballBallPctOfPlayfield: BALL_DIAMETER / TABLE_W,
           assetsReady: assetsReady(),
