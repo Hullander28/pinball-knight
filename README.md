@@ -17,13 +17,15 @@ The production build uses relative asset paths, so the same `dist` folder can be
 
 **On foot (desktop):** Arrows/WASD move, Space jump, Z/J slash, C/L shield bash, X/K/Down Ball-Up.
 
-**Pinball (desktop):** A/Left and D/Right (or Shift) flippers, hold Space/Down to charge the plunger, Up/W nudge.
+**Pinball (desktop):** A/Left and D/Right flippers, hold Space/Down to charge the plunger, Up/W/N or Right Shift to nudge. After launch, Space also nudges. Three rapid nudges tilt the table and lock the flippers until the ball drains. A skill-shot gate lights for 3.5 seconds after launch.
 
 **Mobile:** on-screen pads. Pinball also accepts left/right screen-half taps.
 
 On the title screen, choose an unlocked world with Left/Right, then start. World 1 is Sunlit Castle, World 2 is Lava Forge, and World 3 is Frozen Crypt.
 
-Open **Controls** on the title screen, or the gear button during play, to resize and drag touch pads, swap hands, and rebind keys. Those choices are saved in the browser.
+Open **Controls** on the title screen, or the gear button during play, to resize and drag touch pads, swap hands, rebind keys, and mute music or sound effects. Those choices are saved in the browser.
+
+The title screen also has **HIGH SCORES** and **ARMOR**. Clear worlds to unlock Gold Paladin, Obsidian Forge, and Frost Knight armor. Qualifying runs ask for 3-letter arcade initials. Adventure stages hide Ball-Up secret rooms and breakable crates, barrels, and chests that drop coins or roast meat.
 
 ## Proportions
 

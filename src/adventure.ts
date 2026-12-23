@@ -8,8 +8,12 @@ import {
   drawCyanTrail,
   drawGate,
   drawGoblin,
+  drawHeart,
   drawKnight,
+  drawMeat,
+  drawProp,
   drawRampartBackdrop,
+  drawSecretHint,
   drawSkeleton,
   drawWorldBoss,
   drawStoneBlock,
@@ -79,6 +83,32 @@ interface MiniBumper {
   flash: number;
 }
 
+interface Prop {
+  kind: "crate" | "barrel" | "chest";
+  x: number;
+  y: number;
+  hp: number;
+  broken: boolean;
+  loot: "coins" | "meat";
+  flash: number;
+}
+
+interface Drop {
+  kind: "coins" | "meat";
+  x: number;
+  y: number;
+  taken: boolean;
+}
+
+interface Secret {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hintX: number;
+  found: boolean;
+}
+
 interface StageDef {
   name: string;
   width: number;
@@ -90,6 +120,9 @@ interface StageDef {
   enemies: Enemy[];
   bumpers: MiniBumper[];
   ramps: { x: number; y: number; w: number; h: number; dir: number }[];
+  props: Prop[];
+  drops: Drop[];
+  secrets: Secret[];
   gateX: number;
   spawnX: number;
   boss: boolean;
@@ -190,6 +223,9 @@ function stage1(): StageDef {
       { x: 2760, y: g - 70, r: 22, flash: 0 },
     ],
     ramps: [{ x: 2580, y: g - 18, w: 90, h: 18, dir: 1 }],
+    props: [],
+    drops: [],
+    secrets: [],
   };
 }
 
@@ -260,6 +296,9 @@ function stageLava(): StageDef {
       { x: 2760, y: g - 70, r: 22, flash: 0 },
     ],
     ramps: [{ x: 2580, y: g - 18, w: 90, h: 18, dir: 1 }],
+    props: [],
+    drops: [],
+    secrets: [],
   };
 }
 
@@ -321,6 +360,9 @@ function stageCrypt(): StageDef {
     ],
     bumpers: [{ x: 2500, y: g - 28, r: 22, flash: 0 }],
     ramps: [],
+    props: [],
+    drops: [],
+    secrets: [],
   };
 }
 
@@ -369,6 +411,9 @@ export class AdventureMode {
   combo = 0;
   comboWindow = 0;
   hurtT = 0;
+  hearts = 3;
+  maxHearts = 3;
+  secretsFound = 0;
   walk = 0;
   spin = 0;
   trail: { x: number; y: number }[] = [];
@@ -402,6 +447,7 @@ export class AdventureMode {
   ) {
     this.world = stageId;
     this.stage = stageId === 1 ? stage1() : stageId === 2 ? stageLava() : stageCrypt();
+    decorateStage(this.stage, stageId);
     this.px = this.stage.spawnX;
     this.py = this.stage.ground;
     this.camX = Math.max(0, this.px - 180);
@@ -482,11 +528,13 @@ export class AdventureMode {
     if (this.slashT > 0 && !this.slashStruck && 1 - this.slashT / this.slashDur >= 0.24) {
       this.slashStruck = true;
       this.trySlash(false);
+      this.smashProps(true);
     }
     if (input.bashPressed && this.bashT <= 0 && !this.ball) {
       this.bashT = 0.18;
       this.audio.bash();
       this.trySlash(true);
+      this.smashProps(true);
     }
 
     this.vy += 2100 * dt;
@@ -502,7 +550,9 @@ export class AdventureMode {
     } else {
       this.trail.length = 0;
     }
+    this.smashProps(false);
     this.collect();
+    this.checkSecrets();
     this.updateEnemies(dt);
     this.updateBoss(dt);
     this.updateBumpers(dt);
@@ -649,6 +699,98 @@ export class AdventureMode {
         }
       }
     }
+    for (const drop of this.stage.drops) {
+      if (drop.taken) continue;
+      if (Math.hypot(drop.x - this.px, drop.y - (this.py - 20)) < 30) {
+        drop.taken = true;
+        if (drop.kind === "meat") this.healMeat(drop.x, drop.y);
+        else {
+          this.coinsGot += 2;
+          this.scoreGot += 200;
+          this.audio.coin();
+          this.fx.coins(drop.x, drop.y, 6);
+          this.fx.float(drop.x, drop.y - 12, "+2");
+        }
+      }
+    }
+  }
+
+  private healMeat(x: number, y: number): void {
+    if (this.hearts < this.maxHearts) {
+      this.hearts += 1;
+      this.audio.heal();
+      this.fx.float(x, y - 16, "+1 HEART", PAL.crimsonLite);
+      this.message = "ROAST MEAT! +1 HP";
+    } else {
+      this.scoreGot += 250;
+      this.audio.heal();
+      this.fx.float(x, y - 16, "FULL HP +250");
+      this.message = "HEARTS FULL";
+    }
+    this.messageT = 1.4;
+  }
+
+  private smashProps(fromSlash: boolean): void {
+    const reach = fromSlash ? 54 : 28;
+    for (const prop of this.stage.props) {
+      if (prop.broken) continue;
+      prop.flash = Math.max(0, prop.flash - 0.02);
+      const dx = Math.abs(prop.x - this.px);
+      const dy = Math.abs(prop.y - this.py);
+      const slashHit = fromSlash && dx < reach + 10 && dy < 46 && (prop.x - this.px) * this.facing > -12;
+      const rollHit = !fromSlash && this.ball && dx < 30 && dy < 28 && Math.abs(this.vx) > 120;
+      if (!slashHit && !rollHit) continue;
+      prop.hp -= fromSlash ? 1 : 1;
+      prop.flash = 0.16;
+      this.audio.hit();
+      if (prop.hp > 0) {
+        this.fx.burst(prop.x, prop.y - 16, PAL.wood, 6, 140);
+        continue;
+      }
+      prop.broken = true;
+      this.scoreGot += 120;
+      this.fx.burst(prop.x, prop.y - 16, PAL.wood, 14, 220);
+      this.fx.burst(prop.x, prop.y - 16, PAL.goldLite, 8, 180);
+      this.audio.shatter();
+      this.stage.drops.push({ kind: prop.loot, x: prop.x, y: prop.y - 18, taken: false });
+      this.fx.float(prop.x, prop.y - 36, prop.loot === "meat" ? "MEAT!" : "LOOT!");
+    }
+  }
+
+  private checkSecrets(): void {
+    for (const secret of this.stage.secrets) {
+      if (secret.found) continue;
+      if (!this.ball) continue;
+      if (this.px > secret.x && this.px < secret.x + secret.w && this.py > secret.y && this.py <= secret.y + secret.h + 8) {
+        secret.found = true;
+        this.secretsFound += 1;
+        this.scoreGot += 1000;
+        this.audio.skill();
+        this.fx.punch(10, 0.05);
+        this.message = "SECRET FOUND! +1000";
+        this.messageT = 2.2;
+        this.fx.float(this.px, this.py - 50, "SECRET FOUND! +1000", PAL.goldLite);
+      }
+    }
+  }
+
+  breakPropForTest(index = 0): void {
+    const prop = this.stage.props[index];
+    if (!prop || prop.broken) return;
+    this.px = prop.x;
+    this.py = prop.y;
+    this.ball = true;
+    this.vx = 180;
+    this.smashProps(false);
+  }
+
+  enterSecretForTest(): void {
+    const secret = this.stage.secrets[0];
+    if (!secret) return;
+    this.ball = true;
+    this.px = secret.x + secret.w * 0.5;
+    this.py = this.stage.ground;
+    this.checkSecrets();
   }
 
   private trySlash(bash: boolean): void {
@@ -829,7 +971,13 @@ export class AdventureMode {
     this.vy = -280;
     this.audio.hurt();
     this.fx.punch(12, 0.06);
-    this.dead = true;
+    this.hearts -= 1;
+    if (this.hearts <= 0) {
+      this.hearts = 0;
+      this.dead = true;
+    } else {
+      this.fx.float(this.px, this.py - 70, `HEART ${this.hearts}`, PAL.crimsonLite);
+    }
   }
 
   private kill(): void {
@@ -899,6 +1047,18 @@ export class AdventureMode {
 
     for (const b of this.stage.bumpers) drawBumperMini(ctx, b.x, b.y, b.r, b.flash);
 
+    for (const secret of this.stage.secrets) {
+      drawSecretHint(ctx, secret.hintX, this.stage.ground, this.world, this.time);
+    }
+    for (const prop of this.stage.props) {
+      if (!prop.broken) drawProp(ctx, prop.kind, prop.x, prop.y, prop.flash);
+    }
+    for (const drop of this.stage.drops) {
+      if (drop.taken) continue;
+      if (drop.kind === "meat") drawMeat(ctx, drop.x, drop.y, this.time);
+      else drawCoin(ctx, drop.x, drop.y, 10, this.time);
+    }
+
     for (const coin of this.stage.coins) {
       if (!coin.taken) drawCoin(ctx, coin.x, coin.y, 10, this.time);
     }
@@ -954,6 +1114,7 @@ export class AdventureMode {
     ctx.restore();
 
     if (vw > 520) comicText(ctx, this.stage.name, vw / 2, 78, 16, PAL.goldLite, "center");
+    for (let i = 0; i < this.maxHearts; i++) drawHeart(ctx, 28 + i * 22, 36, i < this.hearts);
     if (this.messageT > 0) comicText(ctx, this.message, vw / 2, 104, 18, PAL.cyanLite, "center");
     if (this.fx.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${this.fx.flash * 0.35})`;
@@ -961,6 +1122,64 @@ export class AdventureMode {
     }
     ctx.restore();
   }
+}
+
+function decorateStage(stage: StageDef, world: WorldId): void {
+  const g = stage.ground;
+  const secretX = world === 1 ? 250 : world === 2 ? 250 : 180;
+  const secretW = 148;
+  stage.platforms.push({ x: secretX, y: g - 68, w: secretW, h: 22 });
+  stage.platforms.push({ x: secretX + secretW, y: g - 118, w: 24, h: 118 });
+  stage.tunnels.push({ x: secretX, y: g - 46, w: secretW, h: 46 });
+  stage.secrets.push({
+    x: secretX + 16,
+    y: g - 46,
+    w: secretW - 8,
+    h: 46,
+    hintX: secretX - 22,
+    found: false,
+  });
+  const meatX = secretX + 78;
+  stage.drops.push({ kind: "meat", x: meatX, y: g - 22, taken: false });
+  stage.coins.push(
+    c(secretX + 36, g - 28),
+    c(secretX + 58, g - 46),
+    c(secretX + 80, g - 54),
+    c(secretX + 102, g - 46),
+    c(secretX + 124, g - 28),
+  );
+  const props: Prop[] =
+    world === 1
+      ? [
+          prop("crate", 340, g, "coins"),
+          prop("barrel", 700, g, "meat"),
+          prop("chest", 1500, g, "coins"),
+          prop("crate", 2300, g, "meat"),
+          prop("barrel", 3100, g, "coins"),
+          prop("chest", secretX + 110, g, "meat"),
+        ]
+      : world === 2
+        ? [
+            prop("barrel", 320, g, "coins"),
+            prop("crate", 640, g, "meat"),
+            prop("chest", 1480, g, "coins"),
+            prop("barrel", 2260, g, "meat"),
+            prop("crate", 2860, g, "coins"),
+            prop("chest", secretX + 110, g, "meat"),
+          ]
+        : [
+            prop("crate", 300, g, "meat"),
+            prop("barrel", 620, g, "coins"),
+            prop("chest", 1500, g, "meat"),
+            prop("crate", 2320, g, "coins"),
+            prop("barrel", 3000, g, "meat"),
+            prop("chest", secretX + 110, g, "meat"),
+          ];
+  stage.props.push(...props);
+}
+
+function prop(kind: Prop["kind"], x: number, y: number, loot: Prop["loot"]): Prop {
+  return { kind, x, y, hp: kind === "barrel" ? 2 : 1, broken: false, loot, flash: 0 };
 }
 
 function overlap(a: Rect, b: Rect): boolean {

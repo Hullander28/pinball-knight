@@ -22,16 +22,22 @@ export class ControlsUi {
   private listening: KeyAction | null = null;
   private onChange: (settings: ControlSettings) => void;
   private onOpenChange: (open: boolean) => void;
+  private audioState: () => { musicMuted: boolean; sfxMuted: boolean };
+  private onAudio: (kind: "music" | "sfx", muted: boolean) => void;
 
   constructor(
     host: HTMLElement,
     onChange: (settings: ControlSettings) => void,
     onOpenChange: (open: boolean) => void,
+    audioState: () => { musicMuted: boolean; sfxMuted: boolean },
+    onAudio: (kind: "music" | "sfx", muted: boolean) => void,
   ) {
     this.settings = loadSettings();
     this.draft = structuredClone(this.settings);
     this.onChange = onChange;
     this.onOpenChange = onOpenChange;
+    this.audioState = audioState;
+    this.onAudio = onAudio;
     this.root = document.createElement("div");
     this.root.id = "controls-panel";
     this.root.hidden = true;
@@ -126,6 +132,11 @@ export class ControlsUi {
           </div>
         </section>
         <section>
+          <h2>Audio</h2>
+          <label class="check"><input data-music type="checkbox" ${this.audioState().musicMuted ? "" : "checked"} /> Music</label>
+          <label class="check"><input data-sfx type="checkbox" ${this.audioState().sfxMuted ? "" : "checked"} /> Sound effects</label>
+        </section>
+        <section>
           <h2>Keyboard</h2>
           <p class="hint">${this.listening ? "Press a key. Esc cancels." : "Click an action, then press a key."}</p>
           <div class="binds">
@@ -169,6 +180,12 @@ export class ControlsUi {
       const label = input.parentElement?.querySelector("span");
       if (label) label.textContent = `${input.value}%`;
       this.commit();
+    });
+    this.root.querySelector("[data-music]")?.addEventListener("change", (e) => {
+      this.onAudio("music", !(e.target as HTMLInputElement).checked);
+    });
+    this.root.querySelector("[data-sfx]")?.addEventListener("change", (e) => {
+      this.onAudio("sfx", !(e.target as HTMLInputElement).checked);
     });
     this.root.querySelector("[data-hand]")?.addEventListener("change", (e) => {
       const left = (e.target as HTMLInputElement).checked;

@@ -224,6 +224,115 @@ export function drawCoin(
   }
 }
 
+export function drawProp(
+  ctx: CanvasRenderingContext2D,
+  kind: "crate" | "barrel" | "chest",
+  x: number,
+  y: number,
+  flash = 0,
+): void {
+  ctx.save();
+  if (flash > 0) ctx.globalAlpha = 0.7 + flash;
+  if (kind === "crate") {
+    ctx.fillStyle = "#b5793a";
+    ctx.fillRect(x - 16, y - 30, 32, 30);
+    ink(ctx, 3);
+    ctx.strokeRect(x - 16, y - 30, 32, 30);
+    ctx.strokeStyle = "#5a3416";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 16, y - 15);
+    ctx.lineTo(x + 16, y - 15);
+    ctx.moveTo(x, y - 30);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  } else if (kind === "barrel") {
+    ctx.fillStyle = "#8a5428";
+    ctx.beginPath();
+    ctx.ellipse(x, y - 16, 14, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ink(ctx, 3);
+    ctx.stroke();
+    ctx.strokeStyle = "#d5dde8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x - 13, y - 22);
+    ctx.lineTo(x + 13, y - 22);
+    ctx.moveTo(x - 13, y - 10);
+    ctx.lineTo(x + 13, y - 10);
+    ctx.stroke();
+  } else {
+    drawChest(ctx, x, y, false);
+    ctx.fillStyle = `rgba(255, 226, 122, ${0.28 + Math.sin(performance.now() / 180) * 0.12})`;
+    ctx.beginPath();
+    ctx.arc(x, y - 18, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function drawMeat(ctx: CanvasRenderingContext2D, x: number, y: number, t: number): void {
+  const bob = Math.sin(t * 5 + x * 0.04) * 2;
+  ctx.save();
+  ctx.translate(x, y + bob);
+  ctx.fillStyle = "#c45a3a";
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 12, 8, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ink(ctx, 2.5);
+  ctx.stroke();
+  ctx.fillStyle = "#f0d2b0";
+  ctx.fillRect(8, -3, 8, 4);
+  ink(ctx, 2);
+  ctx.strokeRect(8, -3, 8, 4);
+  ctx.restore();
+}
+
+export function drawHeart(ctx: CanvasRenderingContext2D, x: number, y: number, filled: boolean): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(0, 4);
+  ctx.bezierCurveTo(-10, -4, -8, -12, 0, -6);
+  ctx.bezierCurveTo(8, -12, 10, -4, 0, 4);
+  ctx.closePath();
+  ctx.fillStyle = filled ? PAL.crimsonLite : "rgba(26,18,12,0.55)";
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawSecretHint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  world: 1 | 2 | 3,
+  t: number,
+): void {
+  ctx.save();
+  if (world === 1) {
+    ctx.strokeStyle = "rgba(90, 61, 36, 0.9)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y - 18);
+    ctx.lineTo(x - 2, y - 8);
+    ctx.lineTo(x - 8, y + 4);
+    ctx.moveTo(x + 4, y - 16);
+    ctx.lineTo(x + 10, y - 4);
+    ctx.stroke();
+  } else {
+    const glow = 0.35 + Math.sin(t * 4) * 0.2;
+    ctx.fillStyle = world === 2 ? `rgba(255, 138, 42, ${glow})` : `rgba(122, 215, 255, ${glow})`;
+    ctx.beginPath();
+    ctx.arc(x, y - 10, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ink(ctx, 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function drawChest(
   ctx: CanvasRenderingContext2D,
   x: number,

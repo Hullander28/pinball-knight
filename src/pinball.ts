@@ -128,6 +128,10 @@ export class PinballMode {
   score = 0;
   tilt = 0;
   tilted = false;
+  nudgeStrikes = 0;
+  nudgeCool = 0;
+  skillHit = false;
+  skillTarget = { x: 384, y: 196 };
   drainLock = 0;
   dropsDown = 0;
   rampLit = false;
@@ -195,6 +199,7 @@ export class PinballMode {
       side: 1,
     };
     this.bossCrystal = this.weakPoint();
+    this.skillTarget = cfg.boss ? { x: 168, y: 236 } : { x: 384, y: 196 };
     this.locks = [
       { x: 586, y: 430, lit: false },
       { x: 586, y: 508, lit: false },
@@ -244,7 +249,88 @@ export class PinballMode {
     ball.vy = -1900;
     ball.enteredPlay = false;
     this.live = true;
+    this.skillWindow = 3.5;
+    this.skillDone = false;
+    this.skillHit = false;
     this.pushBall(ball);
+  }
+
+  nudgeForTest(): void {
+    this.applyNudge();
+  }
+
+  skillShotForTest(): void {
+    const ball = this.balls.find((item) => item.live) ?? this.balls[0];
+    if (!ball) return;
+    ball.held = false;
+    ball.live = true;
+    ball.enteredPlay = true;
+    ball.x = this.skillTarget.x;
+    ball.y = this.skillTarget.y;
+    ball.vx = 40;
+    ball.vy = -20;
+    this.live = true;
+    this.skillWindow = 3.5;
+    this.skillDone = false;
+    this.pullBall(ball);
+    this.trySkillShot();
+    this.pushBall(ball);
+  }
+
+  private applyNudge(): void {
+    if (this.tilted || !this.balls.some((ball) => ball.live)) return;
+    this.nudgeStrikes += 1;
+    this.nudgeCool = 1.7;
+    this.tilt = Math.min(1, this.nudgeStrikes / 3);
+    this.fx.shake = 16;
+    this.fx.punch(12, 0.03);
+    this.audio.kick();
+    for (const ball of this.balls) {
+      if (!ball.live) continue;
+      const dir = ball.x < 384 ? 1 : -1;
+      ball.vx += dir * 78 + (Math.random() - 0.5) * 36;
+      ball.vy -= 86;
+    }
+    if (this.nudgeStrikes === 1) {
+      this.message = "WARNING!";
+      this.messageT = 1.1;
+      this.fx.float(384, 520, "WARNING!", PAL.goldLite);
+    } else if (this.nudgeStrikes === 2) {
+      this.message = "DANGER!";
+      this.messageT = 1.1;
+      this.fx.float(384, 520, "DANGER!", PAL.crimsonLite);
+    } else {
+      this.tilted = true;
+      this.tilt = 1;
+      this.audio.tilt();
+      this.message = "TILT!";
+      this.messageT = 2.2;
+      this.fx.float(384, 500, "TILT!", PAL.crimsonLite);
+    }
+  }
+
+  private trySkillShot(): void {
+    if (this.skillWindow <= 0 || this.skillDone || !this.live) return;
+    const dx = this.bx - this.skillTarget.x;
+    const dy = this.by - this.skillTarget.y;
+    const inGate = this.by > 150 && this.by < 250 && this.bx > 200 && this.bx < 560 && !this.cfg.boss;
+    if (Math.hypot(dx, dy) > 34 && !inGate) return;
+    this.skillDone = true;
+    this.skillHit = true;
+    this.skillWindow = 0;
+    this.score += 1500 * this.scoreMult();
+    this.audio.skill();
+    this.fx.punch(10, 0.05);
+    this.fx.stars(this.skillTarget.x, this.skillTarget.y, 8);
+    this.fx.float(this.skillTarget.x, this.skillTarget.y - 24, "SKILL SHOT! +1500", PAL.cyanLite);
+    this.message = "SKILL SHOT! +1500";
+    this.messageT = 1.8;
+    const lock = this.locks.find((item) => !item.lit);
+    if (lock) {
+      lock.lit = true;
+      this.fx.float(lock.x, lock.y - 18, "LOCK");
+      if (this.locks.every((item) => item.lit)) this.startMultiball();
+    }
   }
 
   beginMultiball(): void {
@@ -477,9 +563,13 @@ export class PinballMode {
     this.charging = false;
     this.tilted = false;
     this.tilt = 0;
+    this.nudgeStrikes = 0;
+    this.nudgeCool = 0;
     this.centerPostUsed = false;
     this.centerPostT = 0;
     this.skillDone = false;
+    this.skillHit = false;
+    this.skillWindow = 0;
     this.drained = false;
   }
 
@@ -552,37 +642,27 @@ export class PinballMode {
         held.live = true;
         this.charging = false;
         this.audio.plunger();
-        this.skillWindow = 1.8;
-        if (this.plunger > 0.72 && this.plunger < 0.92) {
-          this.score += 1500 * this.scoreMult();
-          this.skillDone = true;
-          this.audio.skill();
-          this.fx.float(384, 460, "SKILL SHOT!", PAL.cyanLite);
-          this.message = "SKILL SHOT BONUS";
-          this.messageT = 1.4;
-        }
+        this.skillWindow = 3.5;
+        this.skillDone = false;
+        this.skillHit = false;
+        this.message = "SKILL SHOT!";
+        this.messageT = 1.2;
         this.plunger = 0;
       }
       this.pushBall(held);
     }
 
-    if (input.nudgePressed && !this.tilted && this.balls.some((ball) => ball.live)) {
-      this.tilt += 0.22;
-      this.fx.shake = 10;
-      this.audio.flipper();
-      for (const ball of this.balls) {
-        if (!ball.live) continue;
-        ball.vx += (Math.random() - 0.5) * 110;
-        ball.vy -= 50;
-      }
-      if (this.tilt >= 1) {
-        this.tilted = true;
-        this.audio.tilt();
-        this.message = "TILT";
-        this.messageT = 2;
-      }
+    const spaceNudge = input.plungerPressed && !this.balls.some((ball) => ball.held);
+    if ((input.nudgePressed || spaceNudge) && !this.tilted && this.balls.some((ball) => ball.live)) {
+      this.applyNudge();
     }
-    this.tilt = Math.max(0, this.tilt - dt * 0.08);
+    this.nudgeCool = Math.max(0, this.nudgeCool - dt);
+    if (this.nudgeCool <= 0 && this.nudgeStrikes > 0 && !this.tilted) {
+      this.nudgeStrikes = 0;
+      this.tilt = 0;
+    } else if (!this.tilted) {
+      this.tilt = Math.max(0, this.nudgeStrikes / 3);
+    }
 
     for (const ball of this.balls) {
       if (!ball.live) continue;
@@ -597,6 +677,7 @@ export class PinballMode {
       if (this.bx < 640) this.enteredPlay = true;
       ball.fireT = Math.max(0, ball.fireT - dt);
       this.trackOrbit(ball);
+      this.trySkillShot();
       this.pushBall(ball);
       if (ball.y > TABLE_H + 18 && this.drainLock <= 0) this.drainBall(ball);
     }
@@ -985,6 +1066,7 @@ export class PinballMode {
     ctx.strokeRect(2, 2, TABLE_W - 4, TABLE_H - 4);
 
     this.drawOrbit(ctx);
+    this.drawSkillShot(ctx);
 
     if (this.cfg.boss) {
       const kingH = 276;
@@ -1110,17 +1192,44 @@ export class PinballMode {
     if (this.cfg.boss) {
       comicText(ctx, `BOSS ${Math.max(0, this.bossHp)}`, narrow ? viewW / 2 : viewW - 16, narrow ? 188 : 58, 16, PAL.cyanLite, narrow ? "center" : "right");
     }
-    if (this.tilted) comicText(ctx, "TILT", viewW / 2, viewH * 0.5, 42, PAL.crimsonLite, "center");
+    if (this.tilted) comicText(ctx, "TILT!", viewW / 2, viewH * 0.5, 42, PAL.crimsonLite, "center");
     if (this.messageT > 0) comicText(ctx, this.message, viewW / 2, narrow ? 168 : 114, 16, PAL.cyanLite, "center");
     if (!this.live && !this.drained) {
       comicText(ctx, "HOLD SHOOT / SPACE  •  RELEASE TO LAUNCH", viewW / 2, viewH - 28, 13, PAL.white, "center");
+    } else if (this.skillWindow > 0 && !this.skillDone) {
+      comicText(ctx, `SKILL SHOT  ${this.skillWindow.toFixed(1)}s`, viewW / 2, viewH - 28, 13, PAL.goldLite, "center");
     }
 
     const tiltY = narrow ? 108 : 78;
     ctx.fillStyle = "#1a120c";
     ctx.fillRect(16, tiltY, 90, 10);
-    ctx.fillStyle = this.tilt > 0.75 ? PAL.crimson : PAL.gold;
+    ctx.fillStyle = this.tilt > 0.66 ? PAL.crimson : this.tilt > 0.33 ? PAL.gold : PAL.cyan;
     ctx.fillRect(16, tiltY, 90 * this.tilt, 10);
+    comicText(ctx, "NUDGE", 16, tiltY - 8, 10, PAL.white, "left");
+  }
+
+  private drawSkillShot(ctx: CanvasRenderingContext2D): void {
+    if (this.skillWindow <= 0 || this.skillDone) return;
+    const blink = 0.45 + Math.sin(this.time * 14) * 0.35;
+    ctx.save();
+    ctx.translate(this.skillTarget.x, this.skillTarget.y);
+    ctx.rotate(this.time * 3.2);
+    ctx.globalAlpha = blink;
+    ctx.strokeStyle = PAL.goldLite;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const r = i % 2 === 0 ? 26 : 14;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+    comicText(ctx, "SKILL SHOT", this.skillTarget.x, this.skillTarget.y + 38, 11, PAL.goldLite, "center");
   }
 
   private collideLocks(): void {

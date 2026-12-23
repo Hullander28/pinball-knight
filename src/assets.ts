@@ -45,6 +45,11 @@ const boxes = new Map<AssetName, ContentBox>();
 let stonePattern: CanvasPattern | null = null;
 let woodPattern: CanvasPattern | null = null;
 let ready = false;
+let knightSource: ((name: AssetName) => CanvasImageSource) | null = null;
+
+export function setKnightSource(source: (name: AssetName) => CanvasImageSource): void {
+  knightSource = source;
+}
 
 function assetUrl(name: AssetName): string {
   const base = import.meta.env.BASE_URL || "./";
@@ -129,7 +134,8 @@ export function drawSprite(
     flash?: number;
   } = {},
 ): void {
-  const img = image(name);
+  const source = spriteSource(name);
+  const size = sourceSize(source);
   ctx.save();
   ctx.translate(x, y);
   if (opts.rotation) ctx.rotate(opts.rotation);
@@ -141,19 +147,29 @@ export function drawSprite(
     const ref = contentBox(opts.scaleRef);
     const box = contentBox(name);
     const scale = (height / Math.max(1, ref.h)) * (opts.scaleY ?? 1);
-    const dw = img.naturalWidth * scale * (opts.scaleX ?? 1);
-    const dh = img.naturalHeight * scale;
+    const dw = size.w * scale * (opts.scaleX ?? 1);
+    const dh = size.h * scale;
     const contentBottom = (box.y + box.h) * scale;
     const contentMid = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
-    ctx.drawImage(img, -contentMid, -contentBottom, dw, dh);
+    ctx.drawImage(source, -contentMid, -contentBottom, dw, dh);
   } else {
-    const aspect = img.naturalWidth / img.naturalHeight;
+    const aspect = size.w / size.h;
     const h = height * (opts.scaleY ?? 1);
     const w = h * aspect * (opts.scaleX ?? 1);
     const dy = opts.anchor === "center" ? -h / 2 : -h;
-    ctx.drawImage(img, -w / 2, dy, w, h);
+    ctx.drawImage(source, -w / 2, dy, w, h);
   }
   ctx.restore();
+}
+
+function spriteSource(name: AssetName): CanvasImageSource {
+  return knightSource ? knightSource(name) : image(name);
+}
+
+function sourceSize(source: CanvasImageSource): { w: number; h: number } {
+  if (source instanceof HTMLImageElement) return { w: source.naturalWidth, h: source.naturalHeight };
+  if (source instanceof HTMLCanvasElement) return { w: source.width, h: source.height };
+  return { w: 1, h: 1 };
 }
 
 function contentBox(name: AssetName): ContentBox {

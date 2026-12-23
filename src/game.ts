@@ -1,10 +1,13 @@
-import { AudioBus } from "./audio";
+import { AudioBus, type MusicTrack } from "./audio";
 import { ADVENTURE_ZOOM, AdventureMode, BALL_H, KNIGHT_H, VIEW_H } from "./adventure";
-import { assetsReady } from "./assets";
+import { ArcadeUi } from "./arcadeUi";
+import { assetsReady, setKnightSource } from "./assets";
 import { ControlsUi } from "./controlsUi";
 import { PAL, comicText, drawKnight, drawRampartBackdrop, drawSprite, slashPhase } from "./draw";
 import { Input } from "./input";
 import { BALL_DIAMETER, PinballMode, TABLE_W } from "./pinball";
+import { cleanInitials, gradeRun, insertScore, loadScores, qualifies, type RankGrade } from "./scores";
+import { currentSkin, knightImage, loadSkins, skinDef, unlockSkinForWorld } from "./skins";
 
 type Scene =
   | "title"
@@ -68,9 +71,16 @@ export class Game {
   private titleWorld: 1 | 2 | 3 = 1;
   private phase: "adventure" | "table" | "boss" = "adventure";
   private controls: ControlsUi;
+  private arcade: ArcadeUi;
   private controlsFrom: Scene | null = null;
   private titleControls: HTMLButtonElement;
+  private titleScores: HTMLButtonElement;
+  private titleArmor: HTMLButtonElement;
   private hudGear: HTMLButtonElement;
+  private secretsFound = 0;
+  private bossesBeaten = 0;
+  private runRank: RankGrade = "C";
+  private scoreSaved = false;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -80,19 +90,34 @@ export class Game {
     if (!ctx) throw new Error("Canvas unsupported");
     this.ctx = ctx;
     const host = document.querySelector<HTMLElement>("#app") ?? document.body;
+    loadSkins();
+    setKnightSource(knightImage);
     this.controls = new ControlsUi(
       host,
       (settings) => this.input.setSettings(settings),
       (open) => this.onControlsOpen(open),
+      () => ({ musicMuted: this.audio.musicMuted, sfxMuted: this.audio.sfxMuted }),
+      (kind, muted) => {
+        if (kind === "music") this.audio.setMusicMuted(muted);
+        else this.audio.setSfxMuted(muted);
+      },
     );
+    this.arcade = new ArcadeUi(host);
     this.input = new Input(touchRoot, this.controls.current());
     this.titleControls = this.makeHudButton("title-controls", "CONTROLS");
+    this.titleScores = this.makeHudButton("title-scores", "HIGH SCORES");
+    this.titleArmor = this.makeHudButton("title-armor", "ARMOR");
     this.hudGear = this.makeHudButton("hud-gear", "⚙");
     this.titleControls.addEventListener("click", () => this.openControls());
+    this.titleScores.addEventListener("click", () => this.arcade.showScores());
+    this.titleArmor.addEventListener("click", () => this.arcade.showArmor(() => this.audio.ui()));
     this.hudGear.addEventListener("click", () => this.openControls());
     this.resize();
     window.addEventListener("resize", () => this.resize());
-    const unlock = () => this.audio.unlock();
+    const unlock = () => {
+      this.audio.unlock();
+      this.syncMusic();
+    };
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
     canvas.addEventListener("pointerdown", (e) => this.input.handleCanvasPointer(e, canvas, true));
@@ -153,13 +178,19 @@ export class Game {
     else if (demo === "gameover") {
       this.scene = "gameover";
       this.continueT = 10;
+      this.score = 6400;
+      this.runRank = this.computeRank(false);
     } else if (demo === "victory") {
       this.scene = "victory";
       this.world = 3;
       this.phase = "boss";
       this.score = 42000;
       this.coins = 18;
+      this.bossesBeaten = 3;
+      this.secretsFound = 3;
+      this.lives = 3;
       this.victoryStats = { score: 42000, coins: 18 };
+      this.beginEndRun("victory");
     }
     this.toastT = 0;
     this.syncControls();
@@ -181,7 +212,9 @@ export class Game {
     this.last = t;
     this.time += dt;
     this.input.beginFrame();
+    this.audio.updateMusic();
     this.update(dt);
+    this.syncMusic();
     this.draw();
     this.input.endFrame();
     requestAnimationFrame((nt) => this.frame(nt));
@@ -190,13 +223,19 @@ export class Game {
   private update(dt: number): void {
     this.toastT = Math.max(0, this.toastT - dt);
     if (this.input.mutePressed) {
-      this.audio.toggleMute();
+      this.audio.toggleSfx();
       this.audio.ui();
     }
-    if (this.controls.isOpen()) {
+    if (this.input.musicPressed) {
+      this.audio.toggleMusic();
+      this.audio.ui();
+    }
+    if (this.controls.isOpen() || this.arcade.isBlocking()) {
+      this.input.blocked = true;
       this.syncChrome();
       return;
     }
+    this.input.blocked = false;
     if (this.input.pausePressed && this.scene !== "title" && this.scene !== "gameover" && this.scene !== "victory") {
       if (this.scene === "pause") this.scene = this.prevScene;
       else {
@@ -227,9 +266,11 @@ export class Game {
       return;
     }
     if (this.scene === "gameover") {
-      this.continueT -= dt;
-      if (this.input.coinPressed || this.input.confirmPressed) this.tryContinue();
-      if (this.continueT <= 0) {
+      if (!this.scoreSaved && this.continueT > 0) {
+        this.continueT -= dt;
+        if (this.input.coinPressed || this.input.confirmPressed) this.tryContinue();
+        if (this.continueT <= 0) this.beginEndRun("gameover");
+      } else if (this.input.confirmPressed || this.input.jumpPressed) {
         this.scene = "title";
         this.syncControls();
       }
@@ -251,6 +292,7 @@ export class Game {
       const res = this.adventure.update(dt, this.input, viewW, viewH);
       this.coins += res.coins;
       this.score += res.score;
+      this.secretsFound = Math.max(this.secretsFound, this.adventure.secretsFound);
       this.adventure.coinsGot = 0;
       this.adventure.scoreGot = 0;
       if (res.perk === "centerPost") this.centerPost = true;
@@ -273,17 +315,20 @@ export class Game {
       }
       if (res.cleared) {
         if (this.scene === "pinball1") this.startPinball(true);
-        else if (this.world < 3) {
-          this.unlockWorld((this.world + 1) as 1 | 2 | 3);
-          this.scene = "shop";
-          this.shopSel = 0;
-          this.syncControls();
-        } else {
-          this.unlockWorld(3);
-          this.victoryStats = { score: this.score, coins: this.coins };
-          this.scene = "victory";
-          this.audio.victory();
-          this.syncControls();
+        else {
+          this.bossesBeaten = Math.max(this.bossesBeaten, this.world);
+          this.awardSkin(this.world);
+          if (this.world < 3) {
+            this.unlockWorld((this.world + 1) as 1 | 2 | 3);
+            this.scene = "shop";
+            this.shopSel = 0;
+            this.syncControls();
+          } else {
+            this.unlockWorld(3);
+            this.victoryStats = { score: this.score, coins: this.coins };
+            this.audio.victory();
+            this.beginEndRun("victory");
+          }
         }
       }
     }
@@ -331,6 +376,9 @@ export class Game {
     this.roll = 0;
     this.centerPost = false;
     this.startMult = 1;
+    this.secretsFound = 0;
+    this.bossesBeaten = 0;
+    this.scoreSaved = false;
     this.audio.ui();
     this.startWorld(world);
   }
@@ -378,6 +426,7 @@ export class Game {
       this.prevScene = from;
       this.scene = "gameover";
       this.continueT = 10;
+      this.runRank = this.computeRank(false);
       this.audio.gameover();
       this.syncControls();
       return;
@@ -387,6 +436,7 @@ export class Game {
     if ((from === "stage1" || from === "stage2") && this.adventure) {
       this.adventure.dead = false;
       this.adventure.hurtT = 1.4;
+      this.adventure.hearts = this.adventure.maxHearts;
       this.adventure.px = Math.max(60, this.adventure.px - 40);
       this.adventure.py = this.adventure.stage.ground;
       this.adventure.vx = 0;
@@ -404,6 +454,7 @@ export class Game {
       if (this.adventure) {
         this.adventure.dead = false;
         this.adventure.hurtT = 1.5;
+        this.adventure.hearts = this.adventure.maxHearts;
       }
       if (this.pinball) this.pinball.resetBall();
       this.syncControls();
@@ -434,8 +485,11 @@ export class Game {
 
   private syncChrome(): void {
     const playing = this.scene !== "title" && this.scene !== "gameover" && this.scene !== "victory";
-    this.titleControls.hidden = this.scene !== "title" || this.controls.isOpen();
-    this.hudGear.hidden = !playing || this.controls.isOpen();
+    const blockedUi = this.controls.isOpen() || this.arcade.isBlocking();
+    this.titleControls.hidden = this.scene !== "title" || blockedUi;
+    this.titleScores.hidden = this.scene !== "title" || blockedUi;
+    this.titleArmor.hidden = (this.scene !== "title" && this.scene !== "shop") || blockedUi;
+    this.hudGear.hidden = !playing || blockedUi;
   }
 
   private openControls(): void {
@@ -498,11 +552,17 @@ export class Game {
     comicText(ctx, progress, hudLeft, narrow ? 54 : 40, 12, PAL.cyanLite, "left");
     comicText(ctx, `LIVES ${this.lives}`, hudLeft, narrow ? 72 : 58, 13, PAL.white, "left");
     comicText(ctx, `COINS ${this.coins}`, narrow ? hudLeft : 168, narrow ? 90 : 58, 13, PAL.goldLite, "left");
+    if (this.adventure && (this.scene === "stage1" || this.scene === "stage2" || this.prevScene === "stage1" || this.prevScene === "stage2")) {
+      comicText(ctx, `HP ${this.adventure.hearts}/${this.adventure.maxHearts}`, narrow ? hudLeft : 280, narrow ? 108 : 58, 13, PAL.crimsonLite, "left");
+    }
     const pinballHud = this.scene === "pinball1" || this.scene === "bossPinball" || ((this.scene === "pause" || this.scene === "shop") && (this.prevScene === "pinball1" || this.prevScene === "bossPinball"));
     if (!pinballHud) {
-      comicText(ctx, `SCORE ${this.score}`, narrow ? hudLeft : Math.min(this.w * 0.62, this.w - 120), narrow ? 108 : 22, 13, PAL.white, narrow ? "left" : "right");
+      comicText(ctx, `SCORE ${this.score}`, narrow ? hudLeft : Math.min(this.w * 0.62, this.w - 120), narrow ? 126 : 22, 13, PAL.white, narrow ? "left" : "right");
     }
-    if (!narrow) comicText(ctx, this.audio.muted ? "MUTED" : "M MUTE", this.w - 16, 22, 12, PAL.white, "right");
+    if (!narrow) {
+      comicText(ctx, this.audio.musicMuted ? "MUS OFF" : "MUS ON", this.w - 16, 22, 12, PAL.white, "right");
+      comicText(ctx, this.audio.sfxMuted ? "SFX OFF" : "SFX ON", this.w - 16, 40, 12, PAL.white, "right");
+    }
   }
 
   private drawTitle(): void {
@@ -530,10 +590,13 @@ export class Game {
     comicText(ctx, portrait ? "CASTLE  •  FORGE  •  CRYPT" : "SUNLIT CASTLE  •  LAVA FORGE  •  FROZEN CRYPT", this.w / 2, this.h * 0.3, portrait ? 14 : 16, PAL.white, "center");
     comicText(ctx, portrait ? `WORLD ${this.titleWorld}  ${WORLD_NAMES[this.titleWorld]}` : `WORLD ${this.titleWorld}  ${WORLD_NAMES[this.titleWorld]}   LEFT/RIGHT TO CHOOSE`, this.w / 2, this.h * 0.38, portrait ? 14 : 16, PAL.goldLite, "center");
     comicText(ctx, this.titleWorld > this.unlocked ? "LOCKED" : "PRESS START  /  TAP  /  ENTER", this.w / 2, this.h * 0.44, 18, PAL.cyanLite, "center");
-    const helpY = portrait ? 0.68 : 0.78;
+    comicText(ctx, `ARMOR  ${skinDef(currentSkin()).name}`, this.w / 2, this.h * 0.5, 14, PAL.goldLite, "center");
+    const top = loadScores()[0];
+    if (top) comicText(ctx, `HIGH SCORE  ${top.initials}  ${top.score}  ${top.rank}`, this.w / 2, this.h * 0.55, 13, PAL.cyanLite, "center");
+    const helpY = portrait ? 0.7 : 0.78;
     comicText(ctx, "Adventure camera is zoomed in 30% so the comic art reads on a phone", this.w / 2, this.h * helpY, 13, PAL.ink, "center");
     comicText(ctx, "DESKTOP: WASD/ARROWS  SPACE JUMP  Z SLASH  X BALL", this.w / 2, this.h * (helpY + 0.05), 13, PAL.ink, "center");
-    comicText(ctx, "PINBALL: A/D FLIPPERS  SPACE PLUNGER  W NUDGE", this.w / 2, this.h * (helpY + 0.1), 13, PAL.ink, "center");
+    comicText(ctx, "PINBALL: A/D FLIPPERS  SPACE PLUNGER  W/N/SHIFT NUDGE", this.w / 2, this.h * (helpY + 0.1), 13, PAL.ink, "center");
   }
 
   private worldBackdrop(): "bg_castle_ramparts.jpg" | "bg_lava_forge.jpg" | "bg_frozen_crypt.jpg" {
@@ -555,6 +618,7 @@ export class Game {
       comicText(ctx, `${item.name}  —  ${item.cost}c`, this.w * 0.16, y, 18, i === this.shopSel ? PAL.goldLite : PAL.white, "left");
       comicText(ctx, item.desc, this.w * 0.16, y + 20, 13, PAL.cyanLite, "left");
     });
+    comicText(ctx, `ARMOR  ${skinDef(currentSkin()).name}   TAP ARMOR ON TITLE TO CHANGE`, this.w / 2, this.h - 78, 13, PAL.goldLite, "center");
     comicText(ctx, "PRESS BALL / X FOR THE NEXT WORLD", this.w / 2, this.h - 48, 16, PAL.cyanLite, "center");
   }
 
@@ -562,11 +626,18 @@ export class Game {
     const ctx = this.ctx;
     ctx.fillStyle = "#120c08";
     ctx.fillRect(0, 0, this.w, this.h);
-    comicText(ctx, "GAME OVER", this.w / 2, this.h * 0.28, 48, PAL.crimsonLite, "center");
-    comicText(ctx, "CONTINUE?", this.w / 2, this.h * 0.4, 28, PAL.goldLite, "center");
-    comicText(ctx, String(Math.max(0, Math.ceil(this.continueT))), this.w / 2, this.h * 0.52, 56, PAL.white, "center");
-    comicText(ctx, `INSERT COIN  (${this.continueCost} COINS)   YOU HAVE ${this.coins}`, this.w / 2, this.h * 0.64, 16, PAL.cyanLite, "center");
-    comicText(ctx, "PRESS C / ENTER / START", this.w / 2, this.h * 0.72, 14, PAL.white, "center");
+    comicText(ctx, "GAME OVER", this.w / 2, this.h * 0.16, 42, PAL.crimsonLite, "center");
+    comicText(ctx, `RANK ${this.runRank}`, this.w / 2, this.h * 0.26, 28, PAL.goldLite, "center");
+    comicText(ctx, `SCORE ${this.score}`, this.w / 2, this.h * 0.34, 18, PAL.white, "center");
+    if (this.continueT > 0 && !this.scoreSaved) {
+      comicText(ctx, "CONTINUE?", this.w / 2, this.h * 0.42, 24, PAL.goldLite, "center");
+      comicText(ctx, String(Math.max(0, Math.ceil(this.continueT))), this.w / 2, this.h * 0.52, 48, PAL.white, "center");
+      comicText(ctx, `INSERT COIN  (${this.continueCost} COINS)   YOU HAVE ${this.coins}`, this.w / 2, this.h * 0.62, 15, PAL.cyanLite, "center");
+      comicText(ctx, "PRESS C / ENTER / START", this.w / 2, this.h * 0.68, 14, PAL.white, "center");
+    } else {
+      comicText(ctx, "PRESS START FOR TITLE", this.w / 2, this.h * 0.42, 14, PAL.white, "center");
+    }
+    this.drawScoreBoard(this.h * 0.74);
   }
 
   private drawVictory(): void {
@@ -576,11 +647,76 @@ export class Game {
       anchor: "feet",
       alpha: 0.9,
     });
-    comicText(ctx, "VICTORY", this.w / 2, this.h * 0.28, 48, PAL.goldLite, "center");
-    comicText(ctx, "THE ARMORED SKELETON KING FALLS", this.w / 2, this.h * 0.4, 20, PAL.white, "center");
-    comicText(ctx, `SCORE ${this.victoryStats.score}`, this.w / 2, this.h * 0.52, 24, PAL.cyanLite, "center");
-    comicText(ctx, `COINS ${this.victoryStats.coins}`, this.w / 2, this.h * 0.6, 20, PAL.gold, "center");
-    comicText(ctx, "PLAY AGAIN  —  ENTER / START", this.w / 2, this.h * 0.74, 16, PAL.white, "center");
+    comicText(ctx, "VICTORY", this.w / 2, this.h * 0.16, 42, PAL.goldLite, "center");
+    comicText(ctx, `RANK ${this.runRank}`, this.w / 2, this.h * 0.26, 32, PAL.cyanLite, "center");
+    comicText(ctx, "THE ARMORED SKELETON KING FALLS", this.w / 2, this.h * 0.34, 16, PAL.white, "center");
+    comicText(ctx, `SCORE ${this.victoryStats.score}   COINS ${this.victoryStats.coins}`, this.w / 2, this.h * 0.4, 16, PAL.gold, "center");
+    comicText(ctx, "PLAY AGAIN  —  ENTER / START", this.w / 2, this.h * 0.46, 14, PAL.white, "center");
+    this.drawScoreBoard(this.h * 0.54);
+  }
+
+  private drawScoreBoard(top: number): void {
+    const rows = loadScores().slice(0, 5);
+    comicText(this.ctx, "HIGH SCORES", this.w / 2, top, 16, PAL.goldLite, "center");
+    if (rows.length === 0) {
+      comicText(this.ctx, "NO SCORES YET", this.w / 2, top + 24, 13, PAL.white, "center");
+      return;
+    }
+    rows.forEach((row, i) => {
+      comicText(this.ctx, `${i + 1}. ${row.initials}   ${row.score}   W${row.world}   ${row.rank}`, this.w / 2, top + 24 + i * 18, 13, PAL.white, "center");
+    });
+  }
+
+  private computeRank(victory: boolean): RankGrade {
+    return gradeRun({
+      score: this.score,
+      secrets: this.secretsFound,
+      bosses: this.bossesBeaten,
+      lives: this.lives,
+      victory,
+    });
+  }
+
+  private awardSkin(world: 1 | 2 | 3): void {
+    const unlocked = unlockSkinForWorld(world);
+    if (!unlocked) return;
+    this.toast = `ARMOR UNLOCKED  ${skinDef(unlocked).name}`;
+    this.toastT = 2.4;
+    this.audio.skill();
+  }
+
+  private beginEndRun(kind: "victory" | "gameover"): void {
+    this.runRank = this.computeRank(kind === "victory");
+    this.continueT = 0;
+    this.scene = kind;
+    this.syncControls();
+    if (!this.scoreSaved && qualifies(this.score)) {
+      this.input.blocked = true;
+      this.arcade.showInitials((initials) => {
+        insertScore({
+          initials: cleanInitials(initials),
+          score: this.score,
+          world: this.world,
+          rank: this.runRank,
+          date: new Date().toISOString(),
+        });
+        this.scoreSaved = true;
+        this.input.blocked = false;
+        this.syncControls();
+      });
+    } else {
+      this.scoreSaved = true;
+    }
+  }
+
+  private syncMusic(): void {
+    let track: MusicTrack = "title";
+    if (this.pinball?.multiball || this.scene === "bossPinball" || this.phase === "boss") track = "boss";
+    else if (this.scene === "stage1" || this.scene === "stage2" || this.scene === "pinball1" || this.scene === "pause" || this.scene === "shop") {
+      track = this.world === 2 ? "world2" : this.world === 3 ? "world3" : "world1";
+    }
+    if (this.scene === "title" || this.scene === "victory" || this.scene === "gameover") track = "title";
+    this.audio.setTrack(track);
   }
 
   private exposeMetrics(): void {
@@ -642,6 +778,23 @@ export class Game {
           lives: this.lives,
           coins: this.coins,
           score: this.score,
+          hearts: this.adventure?.hearts ?? 0,
+          secretsFound: this.secretsFound,
+          bossesBeaten: this.bossesBeaten,
+          rank: this.runRank,
+          skin: currentSkin(),
+          musicMuted: this.audio.musicMuted,
+          sfxMuted: this.audio.sfxMuted,
+          musicTrack: this.audio.currentTrack(),
+          audioReady: this.audio.ready(),
+          scores: loadScores(),
+          tilted: this.pinball?.tilted ?? false,
+          nudgeStrikes: this.pinball?.nudgeStrikes ?? 0,
+          skillWindow: this.pinball?.skillWindow ?? 0,
+          skillHit: this.pinball?.skillHit ?? false,
+          locksLit: this.pinball?.locks.filter((lock) => lock.lit).length ?? 0,
+          propsBroken: this.adventure?.stage.props.filter((prop) => prop.broken).length ?? 0,
+          secretReady: this.adventure?.stage.secrets.some((secret) => secret.found) ?? false,
           adventureBall: this.adventure?.ball ?? false,
           adventureX: this.adventure?.px ?? 0,
           pinball: this.pinball
@@ -662,6 +815,10 @@ export class Game {
       orbitShot: () => this.pinball?.orbitShotForTest(),
       sling: () => this.pinball?.forceSling(),
       launch: () => this.pinball?.launchForTest(),
+      nudge: () => this.pinball?.nudgeForTest(),
+      skillShot: () => this.pinball?.skillShotForTest(),
+      breakProp: () => this.adventure?.breakPropForTest(),
+      enterSecret: () => this.adventure?.enterSecretForTest(),
       drainOne: () => this.pinball?.drainOneForTest(),
       warp: (x: number, ball = false) => {
         if (!this.adventure) return;

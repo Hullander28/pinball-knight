@@ -18,6 +18,7 @@ export class Input {
   confirm = false;
   pause = false;
   mute = false;
+  music = false;
   coin = false;
 
   jumpPressed = false;
@@ -27,7 +28,9 @@ export class Input {
   confirmPressed = false;
   pausePressed = false;
   mutePressed = false;
+  musicPressed = false;
   nudgePressed = false;
+  plungerPressed = false;
   plungerReleased = false;
   coinPressed = false;
 
@@ -45,7 +48,9 @@ export class Input {
     confirm: false,
     pause: false,
     mute: false,
+    music: false,
     nudge: false,
+    plunger: false,
     coin: false,
   };
   private prev = {
@@ -56,6 +61,7 @@ export class Input {
     confirm: false,
     pause: false,
     mute: false,
+    music: false,
     nudge: false,
     plunger: false,
     coin: false,
@@ -107,8 +113,10 @@ export class Input {
       this.confirmPressed = false;
       this.pausePressed = false;
       this.mutePressed = false;
+      this.musicPressed = false;
       this.nudgePressed = false;
       this.coinPressed = false;
+      this.plungerPressed = false;
       this.plungerReleased = false;
       return;
     }
@@ -119,8 +127,10 @@ export class Input {
     this.confirmPressed = this.latched.confirm || (this.confirm && !this.prev.confirm);
     this.pausePressed = this.latched.pause || (this.pause && !this.prev.pause);
     this.mutePressed = this.latched.mute || (this.mute && !this.prev.mute);
+    this.musicPressed = this.latched.music || (this.music && !this.prev.music);
     this.nudgePressed = this.latched.nudge || (this.nudge && !this.prev.nudge);
     this.coinPressed = this.latched.coin || (this.coin && !this.prev.coin);
+    this.plungerPressed = this.latched.plunger || (this.plunger && !this.prev.plunger);
     this.latched = {
       jump: false,
       slash: false,
@@ -129,7 +139,9 @@ export class Input {
       confirm: false,
       pause: false,
       mute: false,
+      music: false,
       nudge: false,
+      plunger: false,
       coin: false,
     };
     this.plungerReleased = !this.plunger && this.prev.plunger;
@@ -141,6 +153,7 @@ export class Input {
       confirm: this.confirm,
       pause: this.pause,
       mute: this.mute,
+      music: this.music,
       nudge: this.nudge,
       plunger: this.plunger,
       coin: this.coin,
@@ -152,12 +165,14 @@ export class Input {
       this.confirm = false;
       this.pause = false;
       this.mute = false;
+      this.music = false;
       this.coin = false;
       return;
     }
     this.confirm = this.keys.has("Enter") || this.keys.has("Space");
     this.pause = this.keys.has("Escape") || this.keys.has("KeyP");
     this.mute = this.keys.has("KeyM");
+    this.music = false;
     this.coin = this.keys.has("KeyC") && this.mode === "menu";
   }
 
@@ -173,7 +188,9 @@ export class Input {
     if (this.confirm && !before.confirm) this.latched.confirm = true;
     if (this.pause && !before.pause) this.latched.pause = true;
     if (this.mute && !before.mute) this.latched.mute = true;
+    if (this.music && !before.music) this.latched.music = true;
     if (this.nudge && !before.nudge) this.latched.nudge = true;
+    if (this.plunger && !before.plunger) this.latched.plunger = true;
     if (this.coin && !before.coin) this.latched.coin = true;
   }
 
@@ -186,7 +203,9 @@ export class Input {
       confirm: this.confirm,
       pause: this.pause,
       mute: this.mute,
+      music: this.music,
       nudge: this.nudge,
+      plunger: this.plunger,
       coin: this.coin,
     };
   }
@@ -243,6 +262,7 @@ export class Input {
     this.confirm = this.keys.has("Enter") || (this.mode === "menu" && this.keys.has("Space"));
     this.pause = this.keys.has("Escape") || this.keys.has("KeyP");
     this.mute = this.keys.has("KeyM");
+    this.music = false;
     this.coin = this.keys.has("KeyI") || (this.mode === "menu" && this.keys.has("KeyC"));
     this.applyTouchFlags();
   }
@@ -263,6 +283,7 @@ export class Input {
       if (act === "nudge") this.nudge = true;
       if (act === "confirm") this.confirm = true;
       if (act === "mute") this.mute = true;
+      if (act === "music") this.music = true;
       if (act === "pause") this.pause = true;
       if (act === "coin") this.coin = true;
     }
@@ -314,7 +335,8 @@ export class Input {
   private renderTouch(): void {
     const mutePause = `
       <button class="btn pause" data-act="pause">II</button>
-      <button class="btn mute" data-act="mute">SND</button>
+      <button class="btn mute" data-act="mute">SFX</button>
+      <button class="btn music" data-act="music">MUS</button>
     `;
     if (this.mode === "adventure") {
       this.touchRoot.innerHTML = `

@@ -52,9 +52,9 @@ export const DEFAULT_KEYS: Record<KeyAction, string[]> = {
   ball: ["KeyX", "KeyK", "ArrowDown", "KeyS"],
   bash: ["KeyC", "KeyL"],
   flipL: ["KeyA", "ArrowLeft", "ShiftLeft"],
-  flipR: ["KeyD", "ArrowRight", "ShiftRight", "Slash"],
+  flipR: ["KeyD", "ArrowRight", "Slash"],
   plunger: ["Space", "ArrowDown", "KeyS"],
-  nudge: ["ArrowUp", "KeyW"],
+  nudge: ["ArrowUp", "KeyW", "KeyN", "ShiftRight"],
 };
 
 export function defaultAdventureButtons(leftHanded: boolean): Record<string, ButtonPos> {
