@@ -1,12 +1,29 @@
 import { AudioBus } from "./audio";
-import { PAL, comicText, drawBanner, drawSkeletonKing, ink, roundRect } from "./draw";
+import { image } from "./assets";
+import {
+  PAL,
+  comicText,
+  drawCyanTrail,
+  drawRampartBackdrop,
+  drawSkeletonKing,
+  drawSprite,
+  ink,
+  roundRect,
+} from "./draw";
 import { Fx } from "./fx";
 import { Input } from "./input";
 
-export const TABLE_W = 420;
-export const TABLE_H = 840;
+export const TABLE_W = 768;
+export const TABLE_H = 1024;
 export const BALL_DIAMETER = TABLE_W * 0.045;
 export const BALL_R = BALL_DIAMETER / 2;
+
+const LANE_X = 708;
+const LANE_SPAWN_Y = 768;
+const DRAIN_L = 346;
+const DRAIN_R = 418;
+const GRAVITY = 1280;
+const MAX_SPEED = 2500;
 
 export interface PinballConfig {
   title: string;
@@ -59,11 +76,28 @@ interface Flipper {
   side: -1 | 1;
 }
 
+function poly(points: [number, number][], bounce: number, kind: Seg["kind"]): Seg[] {
+  const segs: Seg[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    segs.push({
+      x1: points[i][0],
+      y1: points[i][1],
+      x2: points[i + 1][0],
+      y2: points[i + 1][1],
+      bounce,
+      kind,
+    });
+  }
+  return segs;
+}
+
 export class PinballMode {
-  bx = 392;
-  by = 760;
+  bx = LANE_X;
+  by = LANE_SPAWN_Y;
   vx = 0;
   vy = 0;
+  spin = 0;
+  trail: { x: number; y: number }[] = [];
   live = false;
   plunger = 0;
   charging = false;
@@ -87,6 +121,7 @@ export class PinballMode {
   drained = false;
   cleared = false;
   bossDown = false;
+  enteredPlay = false;
   readonly fx = new Fx();
 
   segs: Seg[] = [];
@@ -95,6 +130,7 @@ export class PinballMode {
   flipL: Flipper;
   flipR: Flipper;
   slingFlash = 0;
+  bossCrystal = { x: 384, y: 168 };
 
   constructor(
     private audio: AudioBus,
@@ -103,69 +139,173 @@ export class PinballMode {
     this.mult = cfg.startMult;
     this.buildTable();
     this.flipL = {
-      px: 108,
-      py: 742,
-      len: 64,
-      rest: 0.5,
-      active: -0.5,
-      angle: 0.5,
+      px: 246,
+      py: 922,
+      len: 90,
+      rest: 0.42,
+      active: -0.48,
+      angle: 0.42,
       omega: 0,
       side: -1,
     };
     this.flipR = {
-      px: 278,
-      py: 742,
-      len: 64,
-      rest: Math.PI - 0.5,
-      active: Math.PI + 0.5,
-      angle: Math.PI - 0.5,
+      px: 522,
+      py: 922,
+      len: 90,
+      rest: Math.PI - 0.42,
+      active: Math.PI + 0.48,
+      angle: Math.PI - 0.42,
       omega: 0,
       side: 1,
     };
+    this.bossCrystal = crystalWorld(384, 268, 250, -1);
     this.resetBall();
   }
 
   private buildTable(): void {
-    const W = TABLE_W;
-    const H = TABLE_H;
     this.segs = [
-      { x1: 18, y1: 70, x2: 18, y2: 700, bounce: 0.55, kind: "rail" },
-      { x1: 18, y1: 70, x2: 70, y2: 28, bounce: 0.5, kind: "rail" },
-      { x1: 70, y1: 28, x2: 330, y2: 28, bounce: 0.5, kind: "rail" },
-      { x1: 330, y1: 28, x2: 368, y2: 70, bounce: 0.45, kind: "rail" },
-      { x1: 368, y1: 70, x2: 368, y2: 250, bounce: 0.4, kind: "rail" },
-      { x1: 402, y1: 70, x2: 402, y2: 800, bounce: 0.35, kind: "rail" },
-      { x1: 368, y1: 70, x2: 402, y2: 70, bounce: 0.3, kind: "rail" },
-      { x1: 18, y1: 700, x2: 92, y2: 790, bounce: 0.4, kind: "rail" },
-      { x1: 368, y1: 700, x2: 300, y2: 790, bounce: 0.4, kind: "rail" },
-      { x1: 92, y1: 790, x2: 92, y2: 830, bounce: 0.2, kind: "wall" },
-      { x1: 300, y1: 790, x2: 300, y2: 830, bounce: 0.2, kind: "wall" },
-      { x1: 70, y1: 620, x2: 108, y2: 730, bounce: 1.15, kind: "sling" },
-      { x1: 318, y1: 620, x2: 278, y2: 730, bounce: 1.15, kind: "sling" },
-      { x1: 70, y1: 620, x2: 48, y2: 700, bounce: 0.4, kind: "wall" },
-      { x1: 318, y1: 620, x2: 340, y2: 700, bounce: 0.4, kind: "wall" },
+      ...poly(
+        [
+          [54, 268],
+          [46, 360],
+          [40, 500],
+          [42, 640],
+          [52, 740],
+          [70, 792],
+        ],
+        0.55,
+        "rail",
+      ),
+      ...poly(
+        [
+          [54, 268],
+          [120, 214],
+          [210, 188],
+          [300, 176],
+          [384, 172],
+          [470, 178],
+          [550, 198],
+          [610, 230],
+          [648, 268],
+        ],
+        0.48,
+        "rail",
+      ),
+      ...poly(
+        [
+          [648, 268],
+          [642, 360],
+          [648, 500],
+          [646, 640],
+          [636, 740],
+          [618, 792],
+        ],
+        0.42,
+        "rail",
+      ),
+      ...poly(
+        [
+          [70, 792],
+          [118, 828],
+          [176, 872],
+          [220, 910],
+          [236, 948],
+        ],
+        0.38,
+        "wall",
+      ),
+      ...poly(
+        [
+          [618, 792],
+          [590, 828],
+          [548, 872],
+          [528, 910],
+          [532, 948],
+        ],
+        0.38,
+        "wall",
+      ),
+      ...poly(
+        [
+          [78, 800],
+          [132, 842],
+          [188, 886],
+          [228, 918],
+        ],
+        1.2,
+        "sling",
+      ),
+      ...poly(
+        [
+          [640, 808],
+          [590, 848],
+          [548, 890],
+          [530, 918],
+        ],
+        1.2,
+        "sling",
+      ),
+      { x1: DRAIN_L, y1: 792, x2: DRAIN_L, y2: 1010, bounce: 0.25, kind: "wall" },
+      { x1: DRAIN_R, y1: 792, x2: DRAIN_R, y2: 1010, bounce: 0.25, kind: "wall" },
+      { x1: 236, y1: 948, x2: DRAIN_L, y2: 1004, bounce: 0.2, kind: "wall" },
+      { x1: 532, y1: 948, x2: DRAIN_R, y2: 1004, bounce: 0.2, kind: "wall" },
+      { x1: 28, y1: 800, x2: 36, y2: 1010, bounce: 0.3, kind: "rail" },
+      { x1: 36, y1: 1010, x2: 236, y2: 1010, bounce: 0.15, kind: "wall" },
+      { x1: 532, y1: 1010, x2: 742, y2: 1010, bounce: 0.15, kind: "wall" },
+      ...poly(
+        [
+          [668, 318],
+          [672, 480],
+          [676, 700],
+          [678, 800],
+        ],
+        0.28,
+        "rail",
+      ),
+      ...poly(
+        [
+          [746, 286],
+          [750, 480],
+          [748, 700],
+          [744, 812],
+        ],
+        0.28,
+        "rail",
+      ),
+      { x1: 678, y1: 812, x2: 744, y2: 812, bounce: 0.2, kind: "wall" },
+      ...poly(
+        [
+          [746, 286],
+          [730, 236],
+          [690, 214],
+          [648, 236],
+          [620, 268],
+        ],
+        0.35,
+        "rail",
+      ),
     ];
     this.bumpers = [
-      { x: 140, y: 210, r: 26, flash: 0 },
-      { x: 230, y: 190, r: 26, flash: 0 },
-      { x: 300, y: 230, r: 26, flash: 0 },
-      { x: 175, y: 290, r: 26, flash: 0 },
-      { x: 255, y: 300, r: 26, flash: 0 },
+      { x: 230, y: 300, r: 34, flash: 0 },
+      { x: 360, y: 268, r: 34, flash: 0 },
+      { x: 500, y: 308, r: 34, flash: 0 },
+      { x: 286, y: 400, r: 34, flash: 0 },
+      { x: 430, y: 412, r: 34, flash: 0 },
     ];
     this.drops = [
-      { x: 78, y: 360, w: 16, h: 42, down: false },
-      { x: 108, y: 360, w: 16, h: 42, down: false },
-      { x: 138, y: 360, w: 16, h: 42, down: false },
+      { x: 118, y: 500, w: 22, h: 54, down: false },
+      { x: 152, y: 500, w: 22, h: 54, down: false },
+      { x: 186, y: 500, w: 22, h: 54, down: false },
     ];
-    void W;
-    void H;
   }
 
   resetBall(): void {
-    this.bx = 385;
-    this.by = 760;
+    this.bx = LANE_X;
+    this.by = LANE_SPAWN_Y;
     this.vx = 0;
     this.vy = 0;
+    this.spin = 0;
+    this.trail = [];
     this.live = false;
     this.plunger = 0;
     this.charging = false;
@@ -175,6 +315,7 @@ export class PinballMode {
     this.centerPostT = 0;
     this.skillDone = false;
     this.drained = false;
+    this.enteredPlay = false;
   }
 
   update(dt: number, input: Input): PinballResult {
@@ -197,18 +338,18 @@ export class PinballMode {
         this.charging = true;
         this.plunger = Math.min(1, this.plunger + dt * 0.85);
       } else if (this.charging && (input.plungerReleased || !input.plunger)) {
-        const power = 1280 + this.plunger * 520;
+        const power = 1760 + this.plunger * 640;
         this.vy = -power;
-        this.vx = -30;
+        this.vx = -20;
         this.live = true;
         this.charging = false;
         this.audio.plunger();
-        this.skillWindow = 1.6;
+        this.skillWindow = 1.8;
         if (this.plunger > 0.72 && this.plunger < 0.92) {
           this.score += 1500 * this.mult;
           this.skillDone = true;
           this.audio.skill();
-          this.fx.float(210, 400, "SKILL SHOT!", PAL.cyanLite);
+          this.fx.float(384, 460, "SKILL SHOT!", PAL.cyanLite);
           this.message = "SKILL SHOT BONUS";
           this.messageT = 1.4;
         }
@@ -218,8 +359,8 @@ export class PinballMode {
     }
 
     if (input.nudgePressed && !this.tilted) {
-      this.vx += (Math.random() - 0.5) * 80;
-      this.vy -= 40;
+      this.vx += (Math.random() - 0.5) * 110;
+      this.vy -= 50;
       this.tilt += 0.22;
       this.fx.shake = 10;
       this.audio.flipper();
@@ -236,18 +377,23 @@ export class PinballMode {
     const sdt = dt / steps;
     for (let i = 0; i < steps; i++) this.step(sdt);
 
-    if (this.by > TABLE_H + 20 && this.drainLock <= 0) {
-      if (this.bx > 360) {
-        // Fell back down the shooter lane: reload without losing a life.
+    this.spin += (this.vx * dt) / BALL_R;
+    this.trail.push({ x: this.bx, y: this.by });
+    if (this.trail.length > 12) this.trail.shift();
+
+    if (this.bx < 640) this.enteredPlay = true;
+
+    if (this.by > TABLE_H + 18 && this.drainLock <= 0) {
+      if (!this.enteredPlay && this.bx > 650) {
         this.resetBall();
-      } else if (this.cfg.centerPost && !this.centerPostUsed && this.bx > 150 && this.bx < 250) {
+      } else if (this.cfg.centerPost && !this.centerPostUsed && this.bx > DRAIN_L && this.bx < DRAIN_R) {
         this.centerPostUsed = true;
         this.centerPostT = 1.4;
-        this.by = 760;
-        this.vy = -420;
+        this.by = 900;
+        this.vy = -520;
         this.vx *= 0.4;
         this.audio.bumper();
-        this.fx.float(210, 700, "CENTER POST");
+        this.fx.float(384, 860, "CENTER POST");
       } else {
         this.drained = true;
         this.live = false;
@@ -295,10 +441,10 @@ export class PinballMode {
   }
 
   private step(dt: number): void {
-    this.vy += 980 * dt;
+    this.vy += GRAVITY * dt;
     this.vx *= 0.999;
     this.vy *= 0.999;
-    const max = 1900 * this.cfg.ballSpeed;
+    const max = MAX_SPEED * this.cfg.ballSpeed;
     const sp = Math.hypot(this.vx, this.vy);
     if (sp > max) {
       this.vx *= max / sp;
@@ -313,19 +459,18 @@ export class PinballMode {
     this.collideFlipper(this.flipL);
     this.collideFlipper(this.flipR);
     if (this.centerPostT > 0) {
-      this.collideCircle(193, 790, 10, 0.8, false);
+      this.collideCircle(384, 980, 14, 0.8, false);
     }
     if (this.rampLit) this.tryRamp();
     if (this.cfg.boss) this.collideBoss();
 
-    // plunger lane divider
-    if (this.bx > 368 && this.by > 250) {
-      this.collideSeg({ x1: 368, y1: 250, x2: 368, y2: 800, bounce: 0.3 });
-    }
-    // Shooter-lane exit: kick the ball left onto the playfield once it clears the gate.
-    if (this.live && this.bx > 348 && this.by < 240) {
-      this.vx = Math.min(this.vx, -320);
-      this.bx = Math.min(this.bx, 340);
+    // Shooter lane opens left under the courtyard arch.
+    if (this.live && !this.enteredPlay && this.bx > 650 && this.by < 292) {
+      this.bx = 590;
+      this.by = Math.min(this.by, 248);
+      this.vx = -460;
+      this.vy = Math.min(this.vy, 40);
+      this.enteredPlay = true;
     }
   }
 
@@ -347,9 +492,10 @@ export class PinballMode {
       this.vy -= (1 + bounce) * vn * ny;
       if (s.kind === "sling") {
         this.score += 50 * this.mult;
-        this.slingFlash = 0.1;
+        this.slingFlash = 0.12;
         this.audio.bumper();
-        this.fx.burst(hit.x, hit.y, PAL.gold, 6, 140);
+        this.fx.burst(hit.x, hit.y, PAL.gold, 6, 160);
+        this.fx.stars(hit.x, hit.y, 3);
       }
     }
   }
@@ -369,8 +515,8 @@ export class PinballMode {
       this.vx -= (1 + bounce) * vn * nx;
       this.vy -= (1 + bounce) * vn * ny;
       if (bumper) {
-        this.vx += nx * 220;
-        this.vy += ny * 220;
+        this.vx += nx * 280;
+        this.vy += ny * 280;
       }
     }
     return true;
@@ -378,12 +524,13 @@ export class PinballMode {
 
   private collideBumper(b: Bumper): void {
     if (!this.collideCircle(b.x, b.y, b.r, 0.9, true)) return;
-    b.flash = 0.12;
+    b.flash = 0.16;
     this.score += 250 * this.mult;
     this.charge = Math.min(1, this.charge + 0.18);
     this.audio.bumper();
-    this.fx.burst(b.x, b.y, PAL.mushroomLite, 10, 180);
-    this.fx.coins(b.x, b.y, 3);
+    this.fx.burst(b.x, b.y, PAL.mushroomLite, 10, 200);
+    this.fx.stars(b.x, b.y - 8, 6);
+    this.fx.coins(b.x, b.y, 4);
     this.fx.punch(6, 0.03);
   }
 
@@ -411,8 +558,8 @@ export class PinballMode {
     const ny = dist === 0 ? -1 : dy / dist;
     this.bx += nx * (BALL_R - dist);
     this.by += ny * (BALL_R - dist);
-    this.vx = nx * 180;
-    this.vy = ny * 180;
+    this.vx = nx * 220;
+    this.vy = ny * 220;
   }
 
   private collideFlipper(f: Flipper): void {
@@ -422,7 +569,7 @@ export class PinballMode {
     const dx = this.bx - hit.x;
     const dy = this.by - hit.y;
     const d = Math.hypot(dx, dy);
-    const thick = 8;
+    const thick = 11;
     if (d >= BALL_R + thick || d === 0) return;
     const nx = dx / d;
     const ny = dy / d;
@@ -444,30 +591,30 @@ export class PinballMode {
   }
 
   private tryRamp(): void {
-    if (this.bx > 300 && this.bx < 350 && this.by > 120 && this.by < 180 && this.vy < 0) {
+    if (this.bx > 560 && this.bx < 640 && this.by > 250 && this.by < 340 && this.vy < 0) {
       this.score += 2000 * this.mult;
       this.audio.skill();
       this.fx.float(this.bx, this.by, "DRAWBRIDGE 3X");
       this.fx.coins(this.bx, this.by, 8);
-      this.by = 200;
-      this.vy = 120;
-      this.vx = -180;
+      this.by = 360;
+      this.vy = 140;
+      this.vx = -220;
     }
   }
 
   private collideBoss(): void {
-    const cx = 210;
-    const cy = 78;
-    if (!this.collideCircle(cx, cy, 22, 1.1, true)) return;
+    const { x: cx, y: cy } = this.bossCrystal;
+    if (!this.collideCircle(cx, cy, 28, 1.1, true)) return;
     const dmg = 1 + (this.charge >= 1 ? 2 : 0);
     this.bossHp -= dmg;
     this.charge = 0;
     this.bossFlash = 0.2;
     this.score += 2500 * this.mult;
     this.audio.shatter();
-    this.fx.burst(cx, cy, PAL.cyan, 18, 240);
+    this.fx.burst(cx, cy, PAL.cyan, 18, 260);
+    this.fx.stars(cx, cy, 7);
     this.fx.punch(12, 0.06);
-    this.fx.float(cx, cy + 30, this.charge >= 1 ? "SUPER HIT" : "SOUL HIT");
+    this.fx.float(cx, cy + 36, this.charge >= 1 ? "SUPER HIT" : "SOUL HIT");
     if (this.bossHp <= 0) {
       this.bossDown = true;
       this.message = "ARCADE KO!";
@@ -480,121 +627,71 @@ export class PinballMode {
     const padTop = short ? 34 : 62;
     const padBot = short ? 14 : viewW < 700 ? 118 : 28;
     const availH = viewH - padTop - padBot;
-    const availW = viewW < viewH ? viewW * 0.96 : Math.min(viewW * 0.42, availH * (TABLE_W / TABLE_H));
+    const availW = viewW < viewH ? viewW * 0.98 : Math.min(viewW * 0.46, availH * (TABLE_W / TABLE_H));
     const scale = Math.min(availW / TABLE_W, availH / TABLE_H);
     const ox = (viewW - TABLE_W * scale) / 2;
     const oy = padTop + (availH - TABLE_H * scale) / 2;
 
-    const sky = ctx.createLinearGradient(0, 0, 0, viewH);
-    sky.addColorStop(0, "#3aa0ff");
-    sky.addColorStop(0.42, "#f0c98a");
-    sky.addColorStop(1, "#8a5a32");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, viewW, viewH);
-    // Courtyard side panels so landscape tables sit in a castle yard.
-    ctx.fillStyle = "rgba(90, 58, 32, 0.28)";
-    ctx.fillRect(0, viewH * 0.55, viewW, viewH * 0.45);
-    ctx.fillStyle = PAL.banner;
-    ctx.fillRect(18, 70, 28, 90);
-    ctx.fillRect(viewW - 46, 70, 28, 90);
-    ctx.fillStyle = PAL.gold;
-    ctx.fillRect(26, 86, 12, 10);
-    ctx.fillRect(viewW - 38, 86, 12, 10);
+    drawRampartBackdrop(ctx, viewW, viewH, this.time * 12, true);
 
     ctx.save();
     ctx.translate(ox + (Math.random() - 0.5) * this.fx.shake, oy + (Math.random() - 0.5) * this.fx.shake);
     ctx.scale(scale, scale);
 
-    // cabinet
-    roundRect(ctx, 0, 0, TABLE_W, TABLE_H, 18);
-    ctx.fillStyle = "#2a4d9b";
-    ctx.fill();
-    ink(ctx, 5);
-    ctx.stroke();
-
-    // playfield stone
-    ctx.fillStyle = PAL.stone;
-    ctx.fillRect(18, 28, 384, 800);
-    ctx.strokeStyle = PAL.mortar;
-    ctx.lineWidth = 1.5;
-    for (let y = 40; y < 820; y += 22) {
-      ctx.beginPath();
-      ctx.moveTo(18, y);
-      ctx.lineTo(402, y);
-      ctx.stroke();
-      const off = ((y / 22) | 0) % 2 === 0 ? 0 : 16;
-      for (let x = 18 + off; x < 402; x += 32) {
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x, Math.min(820, y + 22));
-        ctx.stroke();
-      }
-    }
-    ctx.fillStyle = "rgba(255, 226, 122, 0.12)";
-    ctx.fillRect(18, 28, 384, 800);
-
-    drawBanner(ctx, 28, 40, 70, this.time);
-    drawBanner(ctx, 300, 40, 70, this.time);
+    const field = image("playfield_courtyard.jpg");
+    ctx.drawImage(field, 0, 0, TABLE_W, TABLE_H);
+    ink(ctx, 6);
+    ctx.strokeRect(2, 2, TABLE_W - 4, TABLE_H - 4);
 
     if (this.cfg.boss) {
-      drawSkeletonKing(ctx, 210, 118, 90, 1, this.time, 0, true);
+      const kingH = 250;
+      drawSkeletonKing(ctx, 384, 268, kingH, -1, this.time, 0, true);
+      const pulse = 26 + Math.sin(this.time * 7) * 4;
+      this.bossCrystal = crystalWorld(384, 268, kingH, -1);
       ctx.beginPath();
-      ctx.arc(210, 78, 22, 0, Math.PI * 2);
-      ctx.fillStyle = this.bossFlash > 0 ? PAL.cyanLite : PAL.cyan;
+      ctx.arc(this.bossCrystal.x, this.bossCrystal.y, pulse, 0, Math.PI * 2);
+      ctx.fillStyle = this.bossFlash > 0 ? "rgba(200,251,255,0.85)" : "rgba(62,240,255,0.28)";
       ctx.fill();
       ink(ctx, 3);
       ctx.stroke();
-      comicText(ctx, "SOUL", 210, 78, 10, PAL.ink, "center");
-    } else {
-      comicText(ctx, "CASTLE COURTYARD", 210, 58, 16, PAL.goldLite, "center");
     }
 
-    // ramp
-    ctx.fillStyle = this.rampLit ? "rgba(62,240,255,0.35)" : "rgba(40,30,20,0.25)";
-    ctx.fillRect(300, 120, 50, 70);
-    ink(ctx, 2);
-    ctx.strokeRect(300, 120, 50, 70);
-    comicText(ctx, this.rampLit ? "RAMP 3X" : "RAMP", 325, 155, 10, PAL.white, "center");
+    if (this.rampLit) {
+      ctx.fillStyle = "rgba(62,240,255,0.28)";
+      ctx.fillRect(556, 248, 78, 86);
+      ink(ctx, 2);
+      ctx.strokeRect(556, 248, 78, 86);
+      comicText(ctx, "3X", 595, 290, 16, PAL.cyanLite, "center");
+    }
 
     for (const s of this.segs) {
-      ctx.strokeStyle = s.kind === "sling" ? (this.slingFlash > 0 ? PAL.goldLite : PAL.crimson) : PAL.gold;
-      ctx.lineWidth = s.kind === "sling" ? 8 : 6;
+      if (s.kind !== "sling") continue;
+      ctx.strokeStyle = this.slingFlash > 0 ? PAL.goldLite : "rgba(180,35,58,0.0)";
+      ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.moveTo(s.x1, s.y1);
       ctx.lineTo(s.x2, s.y2);
       ctx.stroke();
-      ctx.strokeStyle = PAL.ink;
-      ctx.lineWidth = 2;
-      ctx.stroke();
     }
 
     for (const b of this.bumpers) {
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-      ctx.fillStyle = b.flash > 0 ? PAL.mushroomLite : PAL.mushroom;
-      ctx.fill();
-      ink(ctx, 3);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * 0.45, 0, Math.PI * 2);
-      ctx.fillStyle = PAL.gold;
-      ctx.fill();
-      ctx.fillStyle = PAL.white;
-      ctx.beginPath();
-      ctx.arc(b.x - 6, b.y - 4, 3, 0, Math.PI * 2);
-      ctx.arc(b.x + 5, b.y - 2, 2.5, 0, Math.PI * 2);
-      ctx.arc(b.x, b.y + 6, 2.5, 0, Math.PI * 2);
-      ctx.fill();
+      const pulse = 1 + b.flash * 1.8;
+      drawSprite(ctx, "bumper_mushroom.png", b.x, b.y + b.r * 0.95, b.r * 2.45 * pulse, {
+        anchor: "feet",
+      });
     }
 
     for (const d of this.drops) {
       if (d.down) continue;
+      roundRect(ctx, d.x, d.y, d.w, d.h, 4);
       ctx.fillStyle = PAL.silver;
-      ctx.fillRect(d.x, d.y, d.w, d.h);
+      ctx.fill();
+      ink(ctx, 3);
+      ctx.stroke();
+      ctx.fillStyle = PAL.crimson;
+      ctx.fillRect(d.x + 4, d.y + 10, d.w - 8, 10);
       ink(ctx, 2);
-      ctx.strokeRect(d.x, d.y, d.w, d.h);
-      ctx.fillStyle = PAL.gold;
-      ctx.fillRect(d.x + 3, d.y + 8, d.w - 6, 8);
+      ctx.strokeRect(d.x + 4, d.y + 10, d.w - 8, 10);
     }
 
     this.drawFlipper(ctx, this.flipL);
@@ -602,52 +699,24 @@ export class PinballMode {
 
     if (this.centerPostT > 0) {
       ctx.fillStyle = PAL.silver;
-      ctx.fillRect(188, 770, 10, 36);
-      ink(ctx, 2);
-      ctx.strokeRect(188, 770, 10, 36);
+      ctx.fillRect(376, 956, 16, 48);
+      ink(ctx, 3);
+      ctx.strokeRect(376, 956, 16, 48);
     }
 
-    // plunger
+    const plungerH = 28 + this.plunger * 54;
     ctx.fillStyle = PAL.silverDark;
-    ctx.fillRect(376, 800 - this.plunger * 40, 16, 18 + this.plunger * 40);
-    ink(ctx, 2);
-    ctx.strokeRect(376, 800 - this.plunger * 40, 16, 18 + this.plunger * 40);
-    ctx.strokeStyle = PAL.silver;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) {
-      ctx.moveTo(378, 790 - i * 8);
-      ctx.lineTo(390, 786 - i * 8);
-    }
-    ctx.stroke();
-
-    // ball — diameter is 4.5% of table width
-    ctx.save();
-    ctx.translate(this.bx, this.by);
-    ctx.rotate(this.time * 8);
-    ctx.beginPath();
-    ctx.arc(0, 0, BALL_R, 0, Math.PI * 2);
+    ctx.fillRect(LANE_X - 12, 800 - this.plunger * 54, 24, plungerH);
+    ink(ctx, 3);
+    ctx.strokeRect(LANE_X - 12, 800 - this.plunger * 54, 24, plungerH);
     ctx.fillStyle = PAL.crimson;
-    ctx.fill();
-    ink(ctx, 2);
-    ctx.stroke();
-    ctx.strokeStyle = PAL.silver;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, BALL_R * 0.62, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = PAL.cyan;
-    ctx.fillRect(-BALL_R * 0.45, -BALL_R * 0.18, BALL_R * 0.9, BALL_R * 0.28);
-    ctx.restore();
+    ctx.fillRect(LANE_X - 8, 806 - this.plunger * 54, 16, 8);
 
-    if (this.live) {
-      ctx.strokeStyle = "rgba(62,240,255,0.55)";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(this.bx, this.by);
-      ctx.lineTo(this.bx - this.vx * 0.03, this.by - this.vy * 0.03);
-      ctx.stroke();
-    }
+    if (this.live) drawCyanTrail(ctx, this.trail);
+    drawSprite(ctx, "knight_ball.png", this.bx, this.by, BALL_DIAMETER, {
+      anchor: "center",
+      rotation: this.spin,
+    });
 
     this.fx.draw(ctx);
     ctx.restore();
@@ -663,7 +732,6 @@ export class PinballMode {
       comicText(ctx, "HOLD SHOOT / SPACE  •  RELEASE TO LAUNCH", viewW / 2, viewH - 28, 13, PAL.white, "center");
     }
 
-    // tilt meter
     ctx.fillStyle = "#1a120c";
     ctx.fillRect(16, 36, 90, 10);
     ctx.fillStyle = this.tilt > 0.75 ? PAL.crimson : PAL.gold;
@@ -674,21 +742,48 @@ export class PinballMode {
     ctx.save();
     ctx.translate(f.px, f.py);
     ctx.rotate(f.angle);
-    roundRect(ctx, 0, -8, f.len, 16, 8);
-    ctx.fillStyle = PAL.crimson;
+    roundRect(ctx, -4, -11, f.len + 8, 22, 11);
+    const metal = ctx.createLinearGradient(0, -11, 0, 11);
+    metal.addColorStop(0, "#f4f7fb");
+    metal.addColorStop(0.45, "#c5ced8");
+    metal.addColorStop(1, "#7d8794");
+    ctx.fillStyle = metal;
     ctx.fill();
-    ink(ctx, 3);
+    ink(ctx, 4);
     ctx.stroke();
-    ctx.fillStyle = PAL.silver;
-    ctx.fillRect(8, -4, f.len - 18, 8);
-    ctx.beginPath();
-    ctx.arc(0, 0, 9, 0, Math.PI * 2);
-    ctx.fillStyle = PAL.silverDark;
+    ctx.fillStyle = PAL.crimson;
+    roundRect(ctx, 10, -5, f.len - 22, 10, 5);
     ctx.fill();
     ink(ctx, 2);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fillStyle = PAL.silver;
+    ctx.fill();
+    ink(ctx, 3);
+    ctx.stroke();
+    ctx.fillStyle = PAL.crimson;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
+}
+
+function crystalWorld(
+  x: number,
+  feetY: number,
+  h: number,
+  facing: number,
+): { x: number; y: number } {
+  const img = image("boss_skeleton_king.png");
+  const w = h * (img.naturalWidth / img.naturalHeight);
+  const localX = (157.8 / img.naturalWidth - 0.5) * w;
+  const localY = (122.3 / img.naturalHeight) * h;
+  return {
+    x: x + (facing < 0 ? -localX : localX),
+    y: feetY - h + localY,
+  };
 }
 
 function closestOnSeg(

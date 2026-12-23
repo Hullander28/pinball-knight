@@ -7,7 +7,7 @@ export interface Particle {
   max: number;
   size: number;
   color: string;
-  kind: "spark" | "coin" | "dust" | "shard";
+  kind: "spark" | "coin" | "dust" | "shard" | "star";
 }
 
 export interface Floater {
@@ -46,6 +46,24 @@ export class Fx {
         size: 2 + Math.random() * 3,
         color,
         kind,
+      });
+    }
+  }
+
+  stars(x: number, y: number, n = 5): void {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.4;
+      const s = 90 + Math.random() * 140;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s - 30,
+        life: 0.32 + Math.random() * 0.18,
+        max: 0.5,
+        size: 5 + Math.random() * 4,
+        color: i % 2 === 0 ? "#ffe58a" : "#3ef0ff",
+        kind: "star",
       });
     }
   }
@@ -105,6 +123,8 @@ export class Fx {
         ctx.strokeStyle = "#1a120c";
         ctx.lineWidth = 1.5;
         ctx.stroke();
+      } else if (p.kind === "star") {
+        drawStar(ctx, p.x, p.y, p.size, p.color);
       } else {
         ctx.fillStyle = p.color;
         ctx.fillRect(p.x, p.y, p.size, p.size);
@@ -123,4 +143,28 @@ export class Fx {
     }
     ctx.globalAlpha = 1;
   }
+}
+
+function drawStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  color: string,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
+    const rad = i % 2 === 0 ? r : r * 0.42;
+    const px = x + Math.cos(a) * rad;
+    const py = y + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = "#1a120c";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 }

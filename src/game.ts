@@ -1,6 +1,7 @@
 import { AudioBus } from "./audio";
 import { AdventureMode, BALL_H, KNIGHT_H, VIEW_H } from "./adventure";
-import { PAL, comicText, drawKnight, drawSky } from "./draw";
+import { assetsReady } from "./assets";
+import { PAL, comicText, drawKnight, drawRampartBackdrop, drawSprite } from "./draw";
 import { Input } from "./input";
 import { BALL_DIAMETER, PinballMode, TABLE_W } from "./pinball";
 
@@ -379,13 +380,9 @@ export class Game {
 
   private drawTitle(): void {
     const ctx = this.ctx;
-    drawSky(ctx, this.w, this.h, this.time);
-    ctx.fillStyle = PAL.stoneMid;
-    ctx.fillRect(0, this.h * 0.58, this.w, this.h * 0.18);
-    ctx.fillStyle = PAL.stone;
-    ctx.fillRect(0, this.h * 0.74, this.w, this.h * 0.26);
-    ctx.fillStyle = PAL.stoneLite;
-    ctx.fillRect(0, this.h * 0.74, this.w, 10);
+    drawRampartBackdrop(ctx, this.w, this.h, this.time * 18, false);
+    ctx.fillStyle = "rgba(12, 8, 6, 0.28)";
+    ctx.fillRect(0, 0, this.w, this.h);
     const kh = Math.max(this.h * 0.16, 78);
     drawKnight(ctx, this.w * 0.27, this.h * 0.74, kh, 1, this.time, {
       ball: false,
@@ -395,13 +392,9 @@ export class Game {
       hurt: false,
       air: false,
     });
-    drawKnight(ctx, this.w * 0.72, this.h * 0.74, kh, 1, this.time, {
-      ball: true,
-      walk: 0,
-      slash: 0,
-      bash: 0,
-      hurt: false,
-      air: false,
+    drawSprite(ctx, "knight_ball.png", this.w * 0.72, this.h * 0.68, kh * 0.55, {
+      anchor: "center",
+      rotation: this.time * 2.4,
     });
     comicText(ctx, "PINBALL KNIGHT", this.w / 2, this.h * 0.2, Math.min(56, this.w * 0.08), PAL.goldLite, "center");
     comicText(ctx, "RAMPARTS  •  BALL-UP  •  COURTYARD PINBALL", this.w / 2, this.h * 0.3, 16, PAL.white, "center");
@@ -413,9 +406,7 @@ export class Game {
 
   private drawShop(): void {
     const ctx = this.ctx;
-    drawSky(ctx, this.w, this.h, this.time);
-    ctx.fillStyle = "rgba(26,18,12,0.45)";
-    ctx.fillRect(0, 0, this.w, this.h);
+    drawRampartBackdrop(ctx, this.w, this.h, this.time * 10, true);
     comicText(ctx, "CASTLE ARMORY", this.w / 2, 48, 32, PAL.goldLite, "center");
     comicText(ctx, `COINS ${this.coins}   LEFT/RIGHT CHOOSE   JUMP/SLASH BUY   BALL CONTINUE`, this.w / 2, 86, 13, PAL.white, "center");
     SHOP.forEach((item, i) => {
@@ -441,7 +432,11 @@ export class Game {
 
   private drawVictory(): void {
     const ctx = this.ctx;
-    drawSky(ctx, this.w, this.h, this.time);
+    drawRampartBackdrop(ctx, this.w, this.h, this.time * 10, true);
+    drawSprite(ctx, "boss_skeleton_king.png", this.w * 0.5, this.h * 0.92, this.h * 0.28, {
+      anchor: "feet",
+      alpha: 0.9,
+    });
     comicText(ctx, "ARCADE KO!", this.w / 2, this.h * 0.28, 48, PAL.goldLite, "center");
     comicText(ctx, "THE SKELETON KING FALLS", this.w / 2, this.h * 0.4, 20, PAL.white, "center");
     comicText(ctx, `SCORE ${this.victoryStats.score}`, this.w / 2, this.h * 0.52, 24, PAL.cyanLite, "center");
@@ -464,6 +459,7 @@ export class Game {
           ballUpPctOfStanding: BALL_H / KNIGHT_H,
           pinballBallDiameterTable: BALL_DIAMETER,
           pinballBallPctOfPlayfield: BALL_DIAMETER / TABLE_W,
+          assetsReady: assetsReady(),
           lives: this.lives,
           coins: this.coins,
           score: this.score,

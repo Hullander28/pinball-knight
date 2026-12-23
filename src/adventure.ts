@@ -2,21 +2,19 @@ import { AudioBus } from "./audio";
 import {
   PAL,
   comicText,
-  drawBanner,
   drawBumperMini,
-  drawCastleSilhouette,
   drawChest,
   drawCoin,
+  drawCyanTrail,
   drawGate,
   drawGoblin,
-  drawIvy,
   drawKnight,
+  drawRampartBackdrop,
   drawSkeleton,
   drawSkeletonKing,
-  drawSky,
   drawStoneBlock,
-  drawTorch,
-  ink,
+  drawTunnelArch,
+  drawWoodBlock,
 } from "./draw";
 import { Fx } from "./fx";
 import { Input } from "./input";
@@ -255,6 +253,8 @@ export class AdventureMode {
   comboWindow = 0;
   hurtT = 0;
   walk = 0;
+  spin = 0;
+  trail: { x: number; y: number }[] = [];
   camX = 0;
   time = 0;
   coinsGot = 0;
@@ -364,6 +364,13 @@ export class AdventureMode {
     this.resolveWorld();
 
     if (Math.abs(this.vx) > 20 && this.onGround) this.walk += dt * (this.ball ? 2 : 1);
+    if (this.ball) {
+      this.spin += (this.vx * dt) / 16;
+      this.trail.push({ x: this.px, y: this.py - 18 });
+      if (this.trail.length > 10) this.trail.shift();
+    } else {
+      this.trail.length = 0;
+    }
     this.collect();
     this.updateEnemies(dt);
     this.updateBoss(dt);
@@ -538,7 +545,12 @@ export class AdventureMode {
         }
       }
     }
-    if (hit) this.fx.punch(7, 0.045);
+    if (hit) {
+      this.fx.punch(7, 0.045);
+      this.fx.stars(hx, hy, 4);
+    } else if (this.slashT > 0.1) {
+      this.fx.burst(hx, hy, PAL.cyan, 4, 120);
+    }
   }
 
   private hurtEnemy(e: Enemy, dmg: number, bash: boolean): void {
@@ -661,6 +673,8 @@ export class AdventureMode {
         b.flash = 0.15;
         this.audio.bumper();
         this.fx.burst(b.x, b.y, PAL.gold, 8, 180);
+        this.fx.stars(b.x, b.y, 5);
+        this.fx.coins(b.x, b.y, 3);
         this.scoreGot += 50;
       }
     }
@@ -690,56 +704,45 @@ export class AdventureMode {
     const vw = viewW / scale;
     const vh = VIEW_H;
 
-    drawSky(ctx, vw + 40, vh, this.time);
-    drawCastleSilhouette(ctx, vw, 318, this.camX * 0.18, true);
-    drawCastleSilhouette(ctx, vw, 348, this.camX * 0.38, false);
+    drawRampartBackdrop(ctx, vw + 40, vh, this.camX * 0.28, false);
+    ctx.fillStyle = "rgba(18, 12, 8, 0.18)";
+    ctx.fillRect(0, 0, vw, vh);
 
     ctx.save();
     ctx.translate(-this.camX, 0);
 
-    // Castle curtain wall behind the rampart walkway.
-    ctx.fillStyle = PAL.stoneMid;
-    ctx.fillRect(-40, 300, this.stage.width + 80, this.stage.ground - 300);
-    ctx.fillStyle = PAL.stoneDark;
-    ctx.fillRect(-40, 300, this.stage.width + 80, 16);
-    for (let x = 0; x < this.stage.width; x += 46) {
-      ctx.fillStyle = PAL.stone;
-      ctx.fillRect(x, 286, 28, 22);
-      inkStroke(ctx, x, 286, 28, 22);
-    }
-
-    for (let x = 80; x < this.stage.width; x += 280) {
-      drawBanner(ctx, x, 318, 86, this.time);
-      drawTorch(ctx, x + 70, 360, this.time);
-      drawIvy(ctx, x + 150, this.stage.ground - 70, 64);
-    }
-
     for (const p of this.stage.platforms) {
       if (p.y >= this.stage.ground) {
-        drawStoneBlock(ctx, p.x, p.y - 10, p.w, Math.max(48, vh - p.y + 28));
-        ctx.fillStyle = PAL.stoneLite;
-        ctx.fillRect(p.x, p.y - 10, p.w, 10);
+        drawStoneBlock(ctx, p.x, p.y - 8, p.w, Math.max(56, vh - p.y + 36));
+      } else if (p.oneWay) {
+        drawWoodBlock(ctx, p.x, p.y, p.w, Math.max(16, p.h));
       } else {
         drawStoneBlock(ctx, p.x, p.y, p.w, p.h);
       }
     }
 
     for (const t of this.stage.tunnels) {
-      ctx.fillStyle = "rgba(20,12,8,0.35)";
-      ctx.fillRect(t.x + 4, t.y, t.w - 8, t.h);
-      comicText(ctx, "BALL-UP", t.x + t.w / 2, t.y - 16, 12, PAL.cyan, "center");
+      drawTunnelArch(ctx, t.x, t.y, t.w, t.h);
+      comicText(ctx, "BALL-UP", t.x + t.w / 2, t.y - 28, 12, PAL.cyan, "center");
     }
 
     for (const r of this.stage.ramps) {
+      ctx.save();
       ctx.beginPath();
       ctx.moveTo(r.x, r.y + r.h);
       ctx.lineTo(r.x + r.w, r.y);
       ctx.lineTo(r.x + r.w, r.y + r.h);
       ctx.closePath();
-      ctx.fillStyle = PAL.stoneMid;
-      ctx.fill();
+      ctx.clip();
+      drawWoodBlock(ctx, r.x, r.y, r.w, r.h);
+      ctx.restore();
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y + r.h);
+      ctx.lineTo(r.x + r.w, r.y);
+      ctx.lineTo(r.x + r.w, r.y + r.h);
+      ctx.closePath();
       ctx.strokeStyle = PAL.ink;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.stroke();
     }
 
@@ -759,13 +762,13 @@ export class AdventureMode {
 
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
-      const eh = e.kind === "goblin" ? 58 : 64;
+      const eh = e.kind === "goblin" ? 62 : e.kind === "guard" ? 70 : 66;
       if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, this.time, e.telegraph);
-      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, this.time, e.shielded, e.telegraph);
+      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, this.time, e.shielded || e.kind === "guard", e.telegraph);
     }
 
     if (this.stage.boss && this.bossAlive) {
-      drawSkeletonKing(ctx, this.bossX, this.bossY, 118, this.bossFacing, this.time, this.bossTele, this.bossCracked);
+      drawSkeletonKing(ctx, this.bossX, this.bossY, 148, this.bossFacing, this.time, this.bossTele, this.bossCracked);
       ctx.fillStyle = "#1a120c";
       ctx.fillRect(this.bossX - 50, this.bossY - 140, 100, 10);
       ctx.fillStyle = PAL.crimson;
@@ -774,23 +777,18 @@ export class AdventureMode {
 
     drawGate(ctx, this.stage.gateX, this.stage.ground, 120, this.gateOpen || this.stage.boss, this.time);
 
-    drawKnight(ctx, this.px, this.py, KNIGHT_H, this.facing, this.time, {
+    if (this.ball) drawCyanTrail(ctx, this.trail);
+
+    drawKnight(ctx, this.px, this.py, this.ball ? BALL_H : KNIGHT_H, this.facing, this.time, {
       ball: this.ball,
       walk: this.walk,
       slash: this.slashT / 0.16,
       bash: this.bashT,
       hurt: this.hurtT > 0,
       air: !this.onGround,
+      spin: this.spin,
+      vx: this.vx,
     });
-
-    if (this.ball) {
-      ctx.strokeStyle = "rgba(62,240,255,0.7)";
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(this.px - this.facing * 10, this.py - 18);
-      ctx.lineTo(this.px - this.facing * 46, this.py - 18);
-      ctx.stroke();
-    }
 
     this.fx.draw(ctx);
     ctx.restore();
@@ -809,13 +807,3 @@ function overlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-function inkStroke(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  ink(ctx, 2);
-  ctx.strokeRect(x, y, w, h);
-}

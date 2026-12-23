@@ -1,0 +1,136 @@
+export const ASSET_FILES = [
+  "bg_castle_ramparts.jpg",
+  "tile_stone.jpg",
+  "tile_wood.jpg",
+  "knight_run.png",
+  "knight_slash.png",
+  "knight_ball.png",
+  "enemy_skeleton.png",
+  "enemy_goblin.png",
+  "boss_skeleton_king.png",
+  "coin.png",
+  "chest.png",
+  "bumper_mushroom.png",
+  "playfield_courtyard.jpg",
+] as const;
+
+export type AssetName = (typeof ASSET_FILES)[number];
+
+const images = new Map<AssetName, HTMLImageElement>();
+let stonePattern: CanvasPattern | null = null;
+let woodPattern: CanvasPattern | null = null;
+let ready = false;
+
+function assetUrl(name: AssetName): string {
+  return new URL(`assets/${name}`, document.baseURI).href;
+}
+
+function loadImage(name: AssetName): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      if (img.naturalWidth < 2 || img.naturalHeight < 2) {
+        reject(new Error(`Asset decoded empty: ${name}`));
+        return;
+      }
+      resolve(img);
+    };
+    img.onerror = () => reject(new Error(`Failed to load asset: ${name}`));
+    img.src = assetUrl(name);
+  });
+}
+
+export async function loadAssets(
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<void> {
+  let loaded = 0;
+  const total = ASSET_FILES.length;
+  await Promise.all(
+    ASSET_FILES.map(async (name) => {
+      const img = await loadImage(name);
+      images.set(name, img);
+      loaded += 1;
+      onProgress?.(loaded, total);
+    }),
+  );
+
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas unsupported");
+  stonePattern = ctx.createPattern(image("tile_stone.jpg"), "repeat");
+  woodPattern = ctx.createPattern(image("tile_wood.jpg"), "repeat");
+  if (!stonePattern || !woodPattern) throw new Error("Failed to create tile patterns");
+  ready = true;
+}
+
+export function assetsReady(): boolean {
+  return ready;
+}
+
+export function image(name: AssetName): HTMLImageElement {
+  const img = images.get(name);
+  if (!img) throw new Error(`Asset not loaded: ${name}`);
+  return img;
+}
+
+export function stoneFill(): CanvasPattern {
+  if (!stonePattern) throw new Error("Stone pattern not ready");
+  return stonePattern;
+}
+
+export function woodFill(): CanvasPattern {
+  if (!woodPattern) throw new Error("Wood pattern not ready");
+  return woodPattern;
+}
+
+export function drawSprite(
+  ctx: CanvasRenderingContext2D,
+  name: AssetName,
+  x: number,
+  y: number,
+  height: number,
+  opts: {
+    flip?: boolean;
+    anchor?: "feet" | "center";
+    rotation?: number;
+    scaleX?: number;
+    scaleY?: number;
+    alpha?: number;
+  } = {},
+): void {
+  const img = image(name);
+  const aspect = img.naturalWidth / img.naturalHeight;
+  const h = height * (opts.scaleY ?? 1);
+  const w = h * aspect * (opts.scaleX ?? 1);
+  ctx.save();
+  ctx.translate(x, y);
+  if (opts.rotation) ctx.rotate(opts.rotation);
+  if (opts.flip) ctx.scale(-1, 1);
+  if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
+  const dy = opts.anchor === "center" ? -h / 2 : -h;
+  ctx.drawImage(img, -w / 2, dy, w, h);
+  ctx.restore();
+}
+
+export function drawCover(
+  ctx: CanvasRenderingContext2D,
+  name: AssetName,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  parallaxX = 0,
+): void {
+  const img = image(name);
+  const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+  const dw = img.naturalWidth * scale;
+  const dh = img.naturalHeight * scale;
+  const tile = dw;
+  let ox = x - ((parallaxX % tile) + tile) % tile;
+  const oy = y + (h - dh) * 0.35;
+  while (ox < x + w) {
+    ctx.drawImage(img, ox, oy, dw, dh);
+    ox += tile - 1;
+  }
+}
