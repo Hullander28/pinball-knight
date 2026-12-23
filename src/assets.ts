@@ -22,7 +22,9 @@ let woodPattern: CanvasPattern | null = null;
 let ready = false;
 
 function assetUrl(name: AssetName): string {
-  return new URL(`assets/${name}`, document.baseURI).href;
+  const base = import.meta.env.BASE_URL || "./";
+  const root = new URL(base.endsWith("/") || base === "./" ? base : `${base}/`, document.baseURI);
+  return new URL(`assets/${name}`, root).href;
 }
 
 function loadImage(name: AssetName): Promise<HTMLImageElement> {

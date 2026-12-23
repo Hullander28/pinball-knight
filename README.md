@@ -11,6 +11,8 @@ npm run dev
 
 Open the local URL on desktop or a phone on the same network.
 
+The production build uses relative asset paths, so the same `dist` folder can be hosted at a subpath such as GitHub Pages: `https://hullander28.github.io/pinball-knight/`.
+
 ## Controls
 
 **On foot (desktop):** Arrows/WASD move, Space jump, Z/J slash, C/L shield bash, X/K/Down Ball-Up.
