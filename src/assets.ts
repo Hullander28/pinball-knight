@@ -46,9 +46,17 @@ interface KnightMetric {
   midX: number;
 }
 
+interface EnemyMetric {
+  footY: number;
+  pivotX: number;
+  bodyH: number;
+}
+
 const images = new Map<AssetName, HTMLImageElement>();
 const boxes = new Map<AssetName, ContentBox>();
 const knightMetrics = new Map<AssetName, KnightMetric>();
+const enemyMetrics = new Map<AssetName, EnemyMetric>();
+const flashSprites = new Map<AssetName, HTMLCanvasElement>();
 let stonePattern: CanvasPattern | null = null;
 let woodPattern: CanvasPattern | null = null;
 let ready = false;
@@ -90,8 +98,12 @@ export async function loadAssets(
       const img = await loadImage(name);
       images.set(name, img);
       boxes.set(name, measureContent(img));
+      flashSprites.set(name, bakeFlash(img));
       if (name.startsWith("knight_") && name !== "knight_ball.png") {
         knightMetrics.set(name, measureKnight(img));
+      }
+      if (name.startsWith("enemy_") || name.startsWith("boss_")) {
+        enemyMetrics.set(name, measureEnemy(img));
       }
       loaded += 1;
       onProgress?.(loaded, total);
@@ -143,6 +155,7 @@ export function drawSprite(
     scaleRef?: AssetName;
     fitContentHeight?: boolean;
     lockKnightBody?: boolean;
+    lockEnemyBody?: boolean;
     flash?: number;
   } = {},
 ): void {
@@ -153,37 +166,59 @@ export function drawSprite(
   if (opts.rotation) ctx.rotate(opts.rotation);
   if (opts.flip) ctx.scale(-1, 1);
   if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
-  if (opts.flash && opts.flash > 0) ctx.filter = `brightness(${1 + opts.flash * 6})`;
 
-  if (opts.lockKnightBody) {
+  let dx = 0;
+  let dy = 0;
+  let dw = 0;
+  let dh = 0;
+  if (opts.lockEnemyBody) {
+    const metric = enemyMetric(name);
+    const scale = (height / Math.max(1, metric.bodyH)) * (opts.scaleY ?? 1);
+    dw = size.w * scale * (opts.scaleX ?? 1);
+    dh = size.h * scale;
+    dx = -metric.pivotX * scale * (opts.scaleX ?? 1);
+    dy = -metric.footY * scale;
+  } else if (opts.lockKnightBody) {
     const box = contentBox(name);
     const idle = knightMetric("knight_run.png");
     const metric = knightMetric(name);
     const idleBody = Math.max(1, contentBox("knight_run.png").h);
     const targetVisorToFoot = height * (idle.visorToFoot / idleBody);
     const scale = (targetVisorToFoot / Math.max(1, metric.visorToFoot)) * (opts.scaleY ?? 1);
-    const dw = size.w * scale * (opts.scaleX ?? 1);
-    const dh = size.h * scale;
+    dw = size.w * scale * (opts.scaleX ?? 1);
+    dh = size.h * scale;
     const contentMidX = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
     const contentBottom = metric.footY * scale;
-    ctx.drawImage(source, -contentMidX, -contentBottom, dw, dh);
+    dx = -contentMidX;
+    dy = -contentBottom;
   } else if (opts.fitContentHeight || (opts.scaleRef && opts.anchor !== "center")) {
     const box = contentBox(name);
     const refH = opts.fitContentHeight ? box.h : contentBox(opts.scaleRef!).h;
     const scale = (height / Math.max(1, refH)) * (opts.scaleY ?? 1);
-    const dw = size.w * scale * (opts.scaleX ?? 1);
-    const dh = size.h * scale;
+    dw = size.w * scale * (opts.scaleX ?? 1);
+    dh = size.h * scale;
     const contentMidX = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
     const contentMidY = (box.y + box.h / 2) * scale;
     const contentBottom = (box.y + box.h) * scale;
-    if (opts.anchor === "center") ctx.drawImage(source, -contentMidX, -contentMidY, dw, dh);
-    else ctx.drawImage(source, -contentMidX, -contentBottom, dw, dh);
+    dx = -contentMidX;
+    dy = opts.anchor === "center" ? -contentMidY : -contentBottom;
   } else {
     const aspect = size.w / size.h;
     const h = height * (opts.scaleY ?? 1);
-    const w = h * aspect * (opts.scaleX ?? 1);
-    const dy = opts.anchor === "center" ? -h / 2 : -h;
-    ctx.drawImage(source, -w / 2, dy, w, h);
+    dw = h * aspect * (opts.scaleX ?? 1);
+    dh = h;
+    dx = -dw / 2;
+    dy = opts.anchor === "center" ? -dh / 2 : -dh;
+  }
+  ctx.drawImage(source, dx, dy, dw, dh);
+  if (opts.flash && opts.flash > 0) {
+    const flash = flashSprites.get(name);
+    if (flash) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.9, 0.28 + opts.flash * 3.4);
+      ctx.drawImage(flash, dx, dy, dw, dh);
+      ctx.restore();
+    }
   }
   ctx.restore();
 }
@@ -200,6 +235,17 @@ function sourceSize(source: CanvasImageSource): { w: number; h: number } {
 
 function contentBox(name: AssetName): ContentBox {
   return boxes.get(name) ?? { x: 0, y: 0, w: image(name).naturalWidth, h: image(name).naturalHeight };
+}
+
+function enemyMetric(name: AssetName): EnemyMetric {
+  const cached = enemyMetrics.get(name);
+  if (cached) return cached;
+  const box = contentBox(name);
+  return {
+    footY: box.y + box.h,
+    pivotX: box.x + box.w / 2,
+    bodyH: Math.max(1, box.h),
+  };
 }
 
 function knightMetric(name: AssetName): KnightMetric {
@@ -236,6 +282,69 @@ function measureContent(img: HTMLImageElement): ContentBox {
   }
   if (maxX < minX) return { x: 0, y: 0, w: canvas.width, h: canvas.height };
   return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+function bakeFlash(img: HTMLImageElement): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  ctx.drawImage(img, 0, 0);
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function solidPixel(data: Uint8ClampedArray, i: number): boolean {
+  if (data[i + 3] < 110) return false;
+  return data[i] + data[i + 1] + data[i + 2] >= 96;
+}
+
+function measureEnemy(img: HTMLImageElement): EnemyMetric {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return { footY: img.naturalHeight, pivotX: img.naturalWidth / 2, bodyH: img.naturalHeight };
+  }
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const rowCount = new Array<number>(canvas.height).fill(0);
+  for (let y = 0; y < canvas.height; y++) {
+    let count = 0;
+    for (let x = 0; x < canvas.width; x++) {
+      if (solidPixel(data, (y * canvas.width + x) * 4)) count += 1;
+    }
+    rowCount[y] = count;
+  }
+  let head = 0;
+  while (head < canvas.height && rowCount[head] < 22) head += 1;
+  let foot = canvas.height - 1;
+  while (foot > head && rowCount[foot] < 8) foot -= 1;
+  if (head >= foot) {
+    head = 0;
+    foot = canvas.height - 1;
+  }
+  const bodyH = Math.max(1, foot - head + 1);
+  const y0 = head + Math.floor(bodyH * 0.34);
+  const y1 = head + Math.floor(bodyH * 0.68);
+  let sumX = 0;
+  let samples = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      if (!solidPixel(data, (y * canvas.width + x) * 4)) continue;
+      sumX += x;
+      samples += 1;
+    }
+  }
+  return {
+    footY: foot + 1,
+    pivotX: samples > 0 ? sumX / samples : canvas.width / 2,
+    bodyH,
+  };
 }
 
 function measureKnight(img: HTMLImageElement): KnightMetric {

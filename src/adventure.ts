@@ -35,6 +35,24 @@ export function adventureZoom(viewW: number, viewH: number): number {
   return 1.5;
 }
 
+export function adventureFootFrac(screenW: number, screenH: number, safeBottom = 0): number {
+  const landscape = screenW > screenH && screenH < 520;
+  const desktop = !landscape && screenW >= 900;
+  const jumpFrac = landscape ? 0.72 : desktop ? 0.8 : 0.82;
+  const jumpHalf = 30;
+  const gap = landscape ? 12 : 16;
+  const rawCenter = screenH * jumpFrac;
+  const maxCenter = screenH - (safeBottom + 54);
+  const jumpTop = Math.min(rawCenter, maxCenter) - jumpHalf;
+  const feetY = Math.max(screenH * 0.62, jumpTop - gap);
+  return Math.min(0.88, feetY / Math.max(1, screenH));
+}
+
+function safeBottomInset(): number {
+  if (typeof document === "undefined") return 0;
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sab")) || 0;
+}
+
 export interface AdventureResult {
   done: boolean;
   died: boolean;
@@ -67,6 +85,11 @@ interface Enemy {
   shielded: boolean;
   home: number;
   flash: number;
+  stun: number;
+  turnCd: number;
+  kx: number;
+  anim: number;
+  patrol: number;
 }
 
 interface Coin {
@@ -158,6 +181,11 @@ function enemy(
     shielded,
     home: x,
     flash: 0,
+    stun: 0,
+    turnCd: 0,
+    kx: 0,
+    anim: x * 0.01,
+    patrol: kind === "goblin" ? 110 : 86,
   };
 }
 
@@ -437,6 +465,7 @@ export class AdventureMode {
   bossX = 2920;
   bossY = 560;
   bossFacing = -1;
+  bossTurnCd = 0;
   bossTele = 0;
   bossCd = 1.2;
   bossGuard = 6;
@@ -457,14 +486,21 @@ export class AdventureMode {
     this.px = this.stage.spawnX;
     this.py = this.stage.ground;
     this.camX = Math.max(0, this.px - 180);
-    this.camY = Math.max(0, Math.min(VIEW_H - VIEW_H / ADVENTURE_ZOOM, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.7));
+    this.camY = Math.max(0, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.76);
     this.hurtT = 1.2;
     this.gateOpen = false;
     this.bossX = this.stage.gateX - 180;
     this.bossY = this.stage.ground;
   }
 
-  update(dt: number, input: Input, viewW: number, viewH = VIEW_H / ADVENTURE_ZOOM): AdventureResult {
+  update(
+    dt: number,
+    input: Input,
+    viewW: number,
+    viewH = VIEW_H / ADVENTURE_ZOOM,
+    screenW = viewW,
+    screenH = viewH,
+  ): AdventureResult {
     this.time += dt;
     if (this.fx.hitstop > 0) {
       this.fx.update(dt);
@@ -566,16 +602,16 @@ export class AdventureMode {
 
     if (this.py > this.stage.ground + 180) this.kill();
 
-    const portrait = viewH > viewW * 0.92;
+    const portrait = screenH > screenW * 0.92;
     const lookAhead = this.facing * Math.min(portrait ? 28 : 72, viewW * 0.1);
     const targetCamX = this.px + lookAhead - viewW * (portrait ? 0.5 : 0.42);
-    const frameFrac = portrait ? 0.5 : 0.44;
+    const frameFrac = adventureFootFrac(screenW, screenH, safeBottomInset());
     const targetCamY = this.py - viewH * frameFrac;
     const follow = Math.min(1, dt * 10);
     this.camX += (targetCamX - this.camX) * follow;
     this.camY += (targetCamY - this.camY) * follow;
     const maxCamX = Math.max(0, this.stage.width - viewW);
-    const worldH = Math.max(VIEW_H, this.stage.ground + viewH * (1 - frameFrac) + 56);
+    const worldH = Math.max(VIEW_H, this.stage.ground + viewH * (1 - frameFrac) + 80);
     const maxCamY = Math.max(0, worldH - viewH);
     this.camX = Math.max(0, Math.min(maxCamX, this.camX));
     this.camY = Math.max(0, Math.min(maxCamY, this.camY));
@@ -882,30 +918,113 @@ export class AdventureMode {
   }
 
   private hurtEnemy(e: Enemy, dmg: number, bash: boolean): void {
+    if (!e.alive || e.stun > 0.1) return;
     if (bash) e.shielded = false;
     e.hp -= dmg;
-    e.vx = this.facing * 180;
-    e.flash = 0.16;
+    e.flash = 0.14;
+    e.stun = 0.22;
+    e.telegraph = 0;
+    const away = e.x >= this.px ? 1 : -1;
+    e.kx = away * (bash ? 260 : 190);
     this.audio.hit();
     this.fx.burst(e.x, e.y - 30, PAL.cyan, 10, 200);
     this.scoreGot += 150;
     if (e.hp <= 0) {
       e.alive = false;
+      e.flash = 0;
+      e.stun = 0;
+      e.kx = 0;
       this.scoreGot += 250;
       this.coinsGot += 1;
+      this.fx.burst(e.x, e.y - 28, PAL.bone, 16, 240);
       this.fx.coins(e.x, e.y - 20, 4);
       this.fx.float(e.x, e.y - 60, "KO");
     }
+  }
+
+  private faceEnemy(e: Enemy, desired: number): void {
+    if (desired === 0 || desired === e.facing || e.turnCd > 0) return;
+    e.facing = desired;
+    e.turnCd = 0.28;
+  }
+
+  private enemyPlatform(e: Enemy): Platform | null {
+    let best: Platform | null = null;
+    for (const p of this.stage.platforms) {
+      if (p.oneWay) continue;
+      if (e.x < p.x - 2 || e.x > p.x + p.w + 2) continue;
+      if (Math.abs(e.y - p.y) > 14) continue;
+      if (!best || p.w >= best.w) best = p;
+    }
+    return best;
+  }
+
+  private clampEnemy(e: Enemy): void {
+    const plat = this.enemyPlatform(e);
+    if (!plat) {
+      let nearest: Platform | null = null;
+      let best = Infinity;
+      for (const p of this.stage.platforms) {
+        if (p.oneWay) continue;
+        const cx = Math.max(p.x + 16, Math.min(p.x + p.w - 16, e.x));
+        const dist = Math.abs(cx - e.x) + Math.abs(p.y - e.y);
+        if (dist < best) {
+          best = dist;
+          nearest = p;
+        }
+      }
+      if (!nearest) {
+        e.y = this.stage.ground;
+        return;
+      }
+      e.x = Math.max(nearest.x + 16, Math.min(nearest.x + nearest.w - 16, e.x));
+      e.y = nearest.y;
+      e.kx = 0;
+      return;
+    }
+    const pad = 16;
+    const minX = plat.x + pad;
+    const maxX = plat.x + plat.w - pad;
+    if (e.x < minX) {
+      e.x = minX;
+      e.kx = Math.max(0, e.kx);
+      if (e.facing < 0) {
+        e.facing = 1;
+        e.turnCd = 0.28;
+      }
+    } else if (e.x > maxX) {
+      e.x = maxX;
+      e.kx = Math.min(0, e.kx);
+      if (e.facing > 0) {
+        e.facing = -1;
+        e.turnCd = 0.28;
+      }
+    }
+    e.y = plat.y;
   }
 
   private updateEnemies(dt: number): void {
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
       e.flash = Math.max(0, e.flash - dt);
+      e.stun = Math.max(0, e.stun - dt);
+      e.turnCd = Math.max(0, e.turnCd - dt);
       e.cooldown -= dt;
+      e.anim += dt;
       const dx = this.px - e.x;
-      if (Math.abs(dx) < 260) e.facing = dx > 0 ? 1 : -1;
-      else e.facing = e.x < e.home ? 1 : -1;
+      const chasing = Math.abs(dx) < 260;
+      if (e.stun <= 0) {
+        if (chasing) {
+          if (dx > 18) this.faceEnemy(e, 1);
+          else if (dx < -18) this.faceEnemy(e, -1);
+        } else if (e.x >= e.home + e.patrol && e.facing > 0) {
+          e.facing = -1;
+          e.turnCd = 0.28;
+        } else if (e.x <= e.home - e.patrol && e.facing < 0) {
+          e.facing = 1;
+          e.turnCd = 0.28;
+        }
+      }
       if (e.telegraph > 0) {
         e.telegraph -= dt;
         if (e.telegraph <= 0) {
@@ -914,17 +1033,22 @@ export class AdventureMode {
           }
           e.cooldown = 1.1;
         }
-      } else if (Math.abs(dx) < 54 && e.cooldown <= 0) {
+      } else if (e.stun <= 0 && Math.abs(dx) < 54 && e.cooldown <= 0) {
         e.telegraph = 0.38;
-      } else {
-        e.x += e.facing * e.vx * dt * (Math.abs(dx) < 260 ? 1.15 : 0.6);
+      } else if (e.stun <= 0) {
+        const speed = Math.abs(e.vx) || (e.kind === "goblin" ? 70 : 46);
+        e.x += e.facing * speed * dt * (chasing ? 1.15 : 0.6);
       }
+      e.x += e.kx * dt;
+      e.kx *= Math.max(0, 1 - dt * 8);
+      if (Math.abs(e.kx) < 8) e.kx = 0;
+      this.clampEnemy(e);
       if (this.ball && this.overlapsEnemy(e, 32, 30) && Math.abs(this.vx) > 120) {
         e.shielded = false;
         this.hurtEnemy(e, 2, true);
         this.vx *= 0.92;
         this.fx.punch(9, 0.05);
-      } else if (!this.ball && this.overlapsEnemy(e, 28, 34) && this.hurtT <= 0 && e.telegraph <= 0) {
+      } else if (!this.ball && this.overlapsEnemy(e, 28, 34) && this.hurtT <= 0 && e.telegraph <= 0 && e.stun <= 0) {
         this.playerHit();
       } else if (this.ball && this.overlapsEnemy(e, 32, 30) && this.hurtT <= 0) {
         e.shielded = false;
@@ -936,8 +1060,15 @@ export class AdventureMode {
   private updateBoss(dt: number): void {
     if (!this.stage.boss || !this.bossAlive) return;
     this.bossCd -= dt;
+    this.bossTurnCd = Math.max(0, this.bossTurnCd - dt);
     const dx = this.px - this.bossX;
-    this.bossFacing = dx > 0 ? 1 : -1;
+    if (this.bossTurnCd <= 0 && Math.abs(dx) > 18) {
+      const desired = dx > 0 ? 1 : -1;
+      if (desired !== this.bossFacing) {
+        this.bossFacing = desired;
+        this.bossTurnCd = 0.28;
+      }
+    }
     if (this.bossTele > 0) {
       this.bossTele -= dt;
       if (this.bossTele <= 0) {
@@ -1115,8 +1246,8 @@ export class AdventureMode {
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
       const eh = e.kind === "goblin" ? 62 : e.kind === "guard" ? 70 : 66;
-      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, this.time, e.telegraph, e.flash);
-      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, this.time, e.shielded || e.kind === "guard", e.telegraph, e.flash);
+      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, e.anim, e.telegraph, e.flash);
+      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, e.anim, e.shielded || e.kind === "guard", e.telegraph, e.flash);
     }
 
     if (this.stage.boss && this.bossAlive) {

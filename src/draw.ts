@@ -527,7 +527,7 @@ export function drawSkeleton(
   drawSprite(ctx, telegraph > 0 ? "enemy_skeleton_2.png" : frame, x, y, h, {
     flip: facing > 0,
     anchor: "feet",
-    scaleRef: "enemy_skeleton_1.png",
+    lockEnemyBody: true,
     flash,
   });
   if (shielded) {
@@ -560,7 +560,7 @@ export function drawGoblin(
   drawSprite(ctx, telegraph > 0 ? "enemy_goblin_2.png" : frame, x, y, h, {
     flip: facing > 0,
     anchor: "feet",
-    scaleRef: "enemy_goblin_1.png",
+    lockEnemyBody: true,
     flash,
   });
   if (telegraph > 0) {
@@ -588,6 +588,7 @@ export function drawSkeletonKing(
   drawSprite(ctx, "boss_skeleton_king.png", x, y, h, {
     flip: facing > 0,
     anchor: "feet",
+    lockEnemyBody: true,
   });
   ctx.restore();
   const pulse = 1 + Math.sin(t * 6) * 0.08;
@@ -620,6 +621,7 @@ export function drawWorldBoss(
     // Boss art faces left, toward a knight approaching from the left.
     flip: facing > 0,
     anchor: "feet",
+    lockEnemyBody: true,
     flash,
   });
 }

@@ -297,7 +297,7 @@ export class Game {
       const viewW = this.w / scale;
       const viewH = this.h / scale;
       if (this.demo === "ballup") this.input.ball = true;
-      const res = this.adventure.update(dt, this.input, viewW, viewH);
+      const res = this.adventure.update(dt, this.input, viewW, viewH, this.w, this.h);
       this.coins += res.coins;
       this.score += res.score;
       this.secretsFound = Math.max(this.secretsFound, this.adventure.secretsFound);
@@ -793,6 +793,21 @@ export class Game {
           ballUpPctOfStanding: BALL_H / KNIGHT_H,
           camX: this.adventure?.camX ?? 0,
           camY: this.adventure?.camY ?? 0,
+          knightScreenY: this.adventure
+            ? (this.adventure.py - this.adventure.camY) * ((this.h / VIEW_H) * adventureZoom(this.w, this.h))
+            : 0,
+          enemies: this.adventure
+            ? this.adventure.stage.enemies.map((enemy) => ({
+                kind: enemy.kind,
+                x: enemy.x,
+                y: enemy.y,
+                facing: enemy.facing,
+                alive: enemy.alive,
+                flash: enemy.flash,
+                stun: enemy.stun,
+                turnCd: enemy.turnCd,
+              }))
+            : [],
           slash: this.adventure
             ? {
                 active: this.adventure.slashT > 0,
