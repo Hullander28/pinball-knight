@@ -11,7 +11,7 @@ import {
   drawKnight,
   drawRampartBackdrop,
   drawSkeleton,
-  drawSkeletonKing,
+  drawWorldBoss,
   drawStoneBlock,
   drawTunnelArch,
   drawWoodBlock,
@@ -56,6 +56,7 @@ interface Enemy {
   cooldown: number;
   shielded: boolean;
   home: number;
+  flash: number;
 }
 
 interface Coin {
@@ -117,6 +118,7 @@ function enemy(
     cooldown: 0.6,
     shielded,
     home: x,
+    flash: 0,
   };
 }
 
@@ -128,7 +130,7 @@ function stage1(): StageDef {
     ground: g,
     spawnX: 80,
     gateX: 4440,
-    boss: false,
+    boss: true,
     platforms: [
       { x: 0, y: g, w: 980, h: 80 },
       { x: 1080, y: g, w: 820, h: 80 },
@@ -191,55 +193,164 @@ function stage1(): StageDef {
   };
 }
 
-function stage2(): StageDef {
+function stageLava(): StageDef {
   const g = 560;
+  const foes = [
+    enemy("goblin", 460, g),
+    enemy("skeleton", 780, g),
+    enemy("guard", 1180, g, true),
+    enemy("goblin", 1560, g),
+    enemy("guard", 1980, g, true),
+    enemy("skeleton", 2460, g),
+    enemy("goblin", 2920, g),
+    enemy("guard", 3340, g, true),
+    enemy("skeleton", 3720, g),
+  ];
+  for (const foe of foes) {
+    foe.vx *= 1.25;
+    foe.hp += 1;
+  }
   return {
-    name: "CASTLE KEEP APPROACH",
-    width: 3200,
+    name: "LAVA FORGE CAUSEWAY",
+    width: 4200,
     ground: g,
     spawnX: 80,
-    gateX: 2480,
+    gateX: 3980,
     boss: true,
     platforms: [
-      { x: 0, y: g, w: 3200, h: 90 },
-      { x: 360, y: g - 120, w: 150, h: 18, oneWay: true },
-      { x: 620, y: g - 200, w: 140, h: 18, oneWay: true },
-      { x: 980, y: g - 68, w: 220, h: 22 },
-      { x: 1400, y: g - 140, w: 160, h: 18, oneWay: true },
-      { x: 1760, y: g - 190, w: 140, h: 18, oneWay: true },
-      { x: 2680, y: g, w: 520, h: 90 },
+      { x: 0, y: g, w: 900, h: 80 },
+      { x: 1020, y: g, w: 780, h: 80 },
+      { x: 1920, y: g, w: 2280, h: 80 },
+      { x: 360, y: g - 120, w: 140, h: 18, oneWay: true },
+      { x: 620, y: g - 200, w: 120, h: 18, oneWay: true },
+      { x: 1140, y: g - 130, w: 150, h: 18, oneWay: true },
+      { x: 1680, y: g - 68, w: 220, h: 22 },
+      { x: 2140, y: g - 140, w: 160, h: 18, oneWay: true },
+      { x: 2480, y: g - 210, w: 140, h: 18, oneWay: true },
+      { x: 3000, y: g - 68, w: 240, h: 22 },
+      { x: 3380, y: g - 150, w: 160, h: 18, oneWay: true },
     ],
-    tunnels: [{ x: 980, y: g - 46, w: 220, h: 46 }],
+    tunnels: [
+      { x: 1680, y: g - 46, w: 220, h: 46 },
+      { x: 3000, y: g - 46, w: 240, h: 46 },
+    ],
     coins: [
-      c(200, g - 40),
+      c(180, g - 40),
       c(400, g - 160),
       c(660, g - 240),
-      c(1040, g - 28),
-      c(1120, g - 28),
-      c(1460, g - 180),
-      c(1800, g - 230),
-      c(2100, g - 40),
-      c(2300, g - 40),
+      c(1180, g - 170),
+      c(1400, g - 40),
+      c(1740, g - 28),
+      c(1800, g - 28),
+      c(2200, g - 180),
+      c(2540, g - 250),
+      c(2800, g - 40),
+      c(3060, g - 28),
+      c(3140, g - 28),
+      c(3440, g - 190),
+      c(3720, g - 40),
     ],
-    pickups: [{ x: 1800, y: g - 230, kind: "mult2", taken: false }],
+    pickups: [
+      { x: 1860, y: g - 28, kind: "chest", taken: false },
+      { x: 3440, y: g - 190, kind: "mult2", taken: false },
+    ],
+    enemies: foes,
+    bumpers: [
+      { x: 2680, y: g - 28, r: 22, flash: 0 },
+      { x: 2760, y: g - 70, r: 22, flash: 0 },
+    ],
+    ramps: [{ x: 2580, y: g - 18, w: 90, h: 18, dir: 1 }],
+  };
+}
+
+function stageCrypt(): StageDef {
+  const g = 560;
+  return {
+    name: "FROZEN CRYPT WALK",
+    width: 4400,
+    ground: g,
+    spawnX: 80,
+    gateX: 4160,
+    boss: true,
+    platforms: [
+      { x: 0, y: g, w: 700, h: 80 },
+      { x: 820, y: g, w: 640, h: 80 },
+      { x: 1600, y: g, w: 2800, h: 80 },
+      { x: 280, y: g - 120, w: 130, h: 18, oneWay: true },
+      { x: 480, y: g - 200, w: 120, h: 18, oneWay: true },
+      { x: 900, y: g - 140, w: 140, h: 18, oneWay: true },
+      { x: 1120, y: g - 220, w: 120, h: 18, oneWay: true },
+      { x: 1760, y: g - 68, w: 220, h: 22 },
+      { x: 2100, y: g - 150, w: 150, h: 18, oneWay: true },
+      { x: 2360, y: g - 230, w: 130, h: 18, oneWay: true },
+      { x: 2680, y: g - 120, w: 160, h: 18, oneWay: true },
+      { x: 3040, y: g - 200, w: 140, h: 18, oneWay: true },
+      { x: 3380, y: g - 68, w: 240, h: 22 },
+    ],
+    tunnels: [
+      { x: 1760, y: g - 46, w: 220, h: 46 },
+      { x: 3380, y: g - 46, w: 240, h: 46 },
+    ],
+    coins: [
+      c(180, g - 40),
+      c(320, g - 160),
+      c(520, g - 240),
+      c(940, g - 180),
+      c(1160, g - 260),
+      c(1800, g - 28),
+      c(2140, g - 190),
+      c(2400, g - 270),
+      c(2720, g - 160),
+      c(3080, g - 240),
+      c(3440, g - 28),
+      c(3800, g - 40),
+    ],
+    pickups: [
+      { x: 1860, y: g - 28, kind: "chest", taken: false },
+      { x: 3080, y: g - 240, kind: "mult2", taken: false },
+    ],
     enemies: [
-      enemy("goblin", 480, g),
-      enemy("skeleton", 820, g),
-      enemy("guard", 1280, g, true),
-      enemy("goblin", 1680, g),
-      enemy("skeleton", 2140, g),
+      enemy("skeleton", 400, g),
+      enemy("goblin", 760, g),
+      enemy("guard", 1240, g, true),
+      enemy("skeleton", 1680, g),
+      enemy("goblin", 2140, g),
+      enemy("guard", 2580, g, true),
+      enemy("skeleton", 3120, g),
+      enemy("goblin", 3600, g),
     ],
-    bumpers: [{ x: 1560, y: g - 28, r: 22, flash: 0 }],
+    bumpers: [{ x: 2500, y: g - 28, r: 22, flash: 0 }],
     ramps: [],
   };
+}
+
+function worldBackdrop(world: WorldId): "bg_castle_ramparts.jpg" | "bg_lava_forge.jpg" | "bg_frozen_crypt.jpg" {
+  if (world === 2) return "bg_lava_forge.jpg";
+  if (world === 3) return "bg_frozen_crypt.jpg";
+  return "bg_castle_ramparts.jpg";
+}
+
+function bossSprite(world: WorldId): "boss_goblin_king.png" | "boss_magma_golem.png" | "boss_skeleton_king.png" {
+  if (world === 2) return "boss_magma_golem.png";
+  if (world === 3) return "boss_skeleton_king.png";
+  return "boss_goblin_king.png";
+}
+
+function bossTitle(world: WorldId): string {
+  if (world === 2) return "THE MAGMA GOLEM";
+  if (world === 3) return "THE SKELETON KING";
+  return "THE GOBLIN KING";
 }
 
 function c(x: number, y: number): Coin {
   return { x, y, taken: false };
 }
 
+export type WorldId = 1 | 2 | 3;
+
 export class AdventureMode {
   stage: StageDef;
+  world: WorldId;
   px = 80;
   py = 560;
   vx = 0;
@@ -285,18 +396,20 @@ export class AdventureMode {
   readonly fx = new Fx();
 
   constructor(
-    public stageId: 1 | 2,
+    public stageId: WorldId,
     private audio: AudioBus,
     private upgrades: AdventureUpgrades,
   ) {
-    this.stage = stageId === 1 ? stage1() : stage2();
+    this.world = stageId;
+    this.stage = stageId === 1 ? stage1() : stageId === 2 ? stageLava() : stageCrypt();
     this.px = this.stage.spawnX;
     this.py = this.stage.ground;
     this.camX = Math.max(0, this.px - 180);
     this.camY = Math.max(0, Math.min(VIEW_H - VIEW_H / ADVENTURE_ZOOM, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.78));
     this.hurtT = 1.2;
-    this.gateOpen = stageId === 1;
-    if (stageId === 2) this.gateOpen = false;
+    this.gateOpen = false;
+    this.bossX = this.stage.gateX - 180;
+    this.bossY = this.stage.ground;
   }
 
   update(dt: number, input: Input, viewW: number, viewH = VIEW_H / ADVENTURE_ZOOM): AdventureResult {
@@ -410,13 +523,16 @@ export class AdventureMode {
     if (this.px > this.stage.gateX - 20 && this.gateOpen && !this.stage.boss) {
       this.finished = true;
     }
-    if (this.stage.boss && this.px > this.stage.gateX && this.bossAlive) {
+    if (this.stage.boss && this.px > this.stage.gateX - 280 && this.bossAlive) {
       this.gateOpen = false;
-      if (this.px > 2620) this.message = "THE SKELETON KING BLOCKS THE KEEP";
+      if (this.px > this.stage.gateX - 360) this.message = `${bossTitle(this.world)} BLOCKS THE GATE`;
       this.messageT = 1.2;
-      this.px = Math.min(this.px, 3120);
+      this.px = Math.min(this.px, this.stage.gateX - 40);
     }
-    if (this.stage.boss && !this.bossAlive) this.finished = true;
+    if (this.stage.boss && !this.bossAlive) {
+      this.gateOpen = true;
+      if (this.px > this.stage.gateX - 20) this.finished = true;
+    }
 
     return this.result();
   }
@@ -582,6 +698,7 @@ export class AdventureMode {
     if (bash) e.shielded = false;
     e.hp -= dmg;
     e.vx = this.facing * 180;
+    e.flash = 0.16;
     this.audio.hit();
     this.fx.burst(e.x, e.y - 30, PAL.cyan, 10, 200);
     this.scoreGot += 150;
@@ -597,6 +714,7 @@ export class AdventureMode {
   private updateEnemies(dt: number): void {
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
+      e.flash = Math.max(0, e.flash - dt);
       e.cooldown -= dt;
       const dx = this.px - e.x;
       if (Math.abs(dx) < 260) e.facing = dx > 0 ? 1 : -1;
@@ -646,7 +764,7 @@ export class AdventureMode {
       this.bossTele = 0.5;
     } else {
       this.bossX += this.bossFacing * (this.bossCracked ? 50 : 80) * dt;
-      this.bossX = Math.max(2680, Math.min(3120, this.bossX));
+      this.bossX = Math.max(this.stage.gateX - 360, Math.min(this.stage.gateX - 40, this.bossX));
     }
     if (this.ball && Math.abs(this.px - this.bossX) < 50 && Math.abs(this.py - this.bossY) < 40 && Math.abs(this.vx) > 140) {
       this.hitBoss(2, true);
@@ -676,7 +794,7 @@ export class AdventureMode {
       this.bossAlive = false;
       this.audio.shatter();
       this.fx.burst(this.bossX, this.bossY - 40, PAL.cyan, 30, 300);
-      this.message = "THE KING STAGGERS — PINBALL FINISHER!";
+        this.message = `${bossTitle(this.world)} STAGGERS — PINBALL FINISHER!`;
       this.messageT = 2;
       this.scoreGot += 3000;
     }
@@ -729,7 +847,7 @@ export class AdventureMode {
     const vw = viewW / scale;
     const vh = viewH / scale;
 
-    drawRampartBackdrop(ctx, vw + 40, vh + 40, this.camX * 0.28, false);
+    drawRampartBackdrop(ctx, vw + 40, vh + 40, this.camX * 0.28, false, worldBackdrop(this.world));
     ctx.fillStyle = "rgba(18, 12, 8, 0.18)";
     ctx.fillRect(0, 0, vw, vh);
 
@@ -737,18 +855,25 @@ export class AdventureMode {
     ctx.translate(-this.camX, -this.camY);
 
     for (const p of this.stage.platforms) {
-      if (p.y >= this.stage.ground) {
-        drawStoneBlock(ctx, p.x, p.y - 8, p.w, Math.max(96, VIEW_H - p.y + 80));
-      } else if (p.oneWay) {
-        drawWoodBlock(ctx, p.x, p.y, p.w, Math.max(16, p.h));
+      const y = p.y >= this.stage.ground ? p.y - 8 : p.y;
+      const h = p.y >= this.stage.ground ? Math.max(96, VIEW_H - p.y + 80) : Math.max(p.oneWay ? 16 : p.h, p.h);
+      if (this.world === 1) {
+        if (p.y >= this.stage.ground) drawStoneBlock(ctx, p.x, y, p.w, h);
+        else if (p.oneWay) drawWoodBlock(ctx, p.x, y, p.w, h);
+        else drawStoneBlock(ctx, p.x, y, p.w, h);
       } else {
-        drawStoneBlock(ctx, p.x, p.y, p.w, p.h);
+        drawWorldBlock(ctx, this.world, p.x, y, p.w, h);
       }
     }
 
     for (const t of this.stage.tunnels) {
       drawTunnelArch(ctx, t.x, t.y, t.w, t.h);
-      comicText(ctx, "BALL-UP", t.x + t.w / 2, t.y - 28, 12, PAL.cyan, "center");
+      if (this.world !== 1) {
+        drawWorldBlock(ctx, this.world, t.x - 6, t.y - 26, t.w + 12, 26);
+        drawWorldBlock(ctx, this.world, t.x, t.y - 4, 16, t.h + 4);
+        drawWorldBlock(ctx, this.world, t.x + t.w - 16, t.y - 4, 16, t.h + 4);
+      }
+      comicText(ctx, this.world === 2 ? "HEAT TUNNEL" : "BALL-UP", t.x + t.w / 2, t.y - 28, 12, PAL.cyan, "center");
     }
 
     for (const r of this.stage.ramps) {
@@ -759,7 +884,8 @@ export class AdventureMode {
       ctx.lineTo(r.x + r.w, r.y + r.h);
       ctx.closePath();
       ctx.clip();
-      drawWoodBlock(ctx, r.x, r.y, r.w, r.h);
+      if (this.world === 1) drawWoodBlock(ctx, r.x, r.y, r.w, r.h);
+      else drawWorldBlock(ctx, this.world, r.x, r.y, r.w, r.h);
       ctx.restore();
       ctx.beginPath();
       ctx.moveTo(r.x, r.y + r.h);
@@ -788,19 +914,19 @@ export class AdventureMode {
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
       const eh = e.kind === "goblin" ? 62 : e.kind === "guard" ? 70 : 66;
-      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, this.time, e.telegraph);
-      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, this.time, e.shielded || e.kind === "guard", e.telegraph);
+      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, this.time, e.telegraph, e.flash);
+      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, this.time, e.shielded || e.kind === "guard", e.telegraph, e.flash);
     }
 
     if (this.stage.boss && this.bossAlive) {
-      drawSkeletonKing(ctx, this.bossX, this.bossY, 148, this.bossFacing, this.time, this.bossTele, this.bossCracked);
+      drawWorldBoss(ctx, bossSprite(this.world), this.bossX, this.bossY, 148, this.bossFacing, this.bossCracked ? 0.08 : 0);
       ctx.fillStyle = "#1a120c";
       ctx.fillRect(this.bossX - 50, this.bossY - 140, 100, 10);
       ctx.fillStyle = PAL.crimson;
       ctx.fillRect(this.bossX - 50, this.bossY - 140, 100 * Math.max(0, this.bossHp / this.bossMax), 10);
     }
 
-    drawGate(ctx, this.stage.gateX, this.stage.ground, 120, this.gateOpen || this.stage.boss, this.time);
+    drawGate(ctx, this.stage.gateX, this.stage.ground, 120, this.gateOpen, this.time);
 
     if (this.ball) drawCyanTrail(ctx, this.trail);
 
@@ -813,6 +939,7 @@ export class AdventureMode {
       air: !this.onGround,
       spin: this.spin,
       vx: this.vx,
+      runFrame: this.walk * 11,
       slashPose:
         this.slashT > 0
           ? {
@@ -826,8 +953,8 @@ export class AdventureMode {
     this.fx.draw(ctx);
     ctx.restore();
 
-    if (vw > 520) comicText(ctx, this.stage.name, 64, 22, 16, PAL.goldLite, "left");
-    if (this.messageT > 0) comicText(ctx, this.message, vw / 2, 70, 18, PAL.cyanLite, "center");
+    if (vw > 520) comicText(ctx, this.stage.name, vw / 2, 78, 16, PAL.goldLite, "center");
+    if (this.messageT > 0) comicText(ctx, this.message, vw / 2, 104, 18, PAL.cyanLite, "center");
     if (this.fx.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${this.fx.flash * 0.35})`;
       ctx.fillRect(0, 0, vw, vh);
@@ -838,5 +965,55 @@ export class AdventureMode {
 
 function overlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function drawWorldBlock(
+  ctx: CanvasRenderingContext2D,
+  world: WorldId,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  drawStoneBlock(ctx, x, y, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  if (world === 2) {
+    ctx.fillStyle = "rgba(18, 10, 8, 0.78)";
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "rgba(255, 112, 32, 0.92)";
+    ctx.fillRect(x, y, w, Math.min(7, Math.max(4, h * 0.22)));
+    ctx.strokeStyle = "rgba(255, 138, 42, 0.95)";
+    ctx.lineWidth = Math.max(2, Math.min(3.2, h * 0.12));
+    ctx.beginPath();
+    const seams = Math.max(1, Math.floor(w / 70));
+    for (let i = 0; i < seams; i++) {
+      const sx = x + 10 + i * 70;
+      ctx.moveTo(sx, y + h * 0.28);
+      ctx.lineTo(sx + 18, y + h * 0.62);
+      ctx.lineTo(sx + 8, y + h * 0.9);
+    }
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = "rgba(92, 156, 196, 0.5)";
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "rgba(236, 250, 255, 0.88)";
+    ctx.fillRect(x, y, w, Math.min(8, Math.max(4, h * 0.24)));
+    ctx.fillStyle = "rgba(186, 230, 255, 0.55)";
+    ctx.fillRect(x, y + h - Math.min(5, h * 0.18), w, Math.min(5, h * 0.18));
+    ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+    const flecks = Math.max(2, Math.floor(w / 36));
+    for (let i = 0; i < flecks; i++) {
+      const fx = x + 8 + ((i * 37) % Math.max(10, w - 14));
+      const fy = y + 5 + ((i * 17) % Math.max(6, h - 10));
+      ctx.fillRect(fx, fy, 3, 2);
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle = world === 2 ? "#3a1c10" : "#d7f4ff";
+  ctx.lineWidth = 2.4;
+  ctx.strokeRect(x + 1, y + 1, Math.max(0, w - 2), Math.max(0, h - 2));
 }
 

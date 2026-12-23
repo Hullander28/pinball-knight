@@ -108,10 +108,11 @@ export function drawRampartBackdrop(
   h: number,
   parallaxX: number,
   vignette = false,
+  bg: "bg_castle_ramparts.jpg" | "bg_lava_forge.jpg" | "bg_frozen_crypt.jpg" = "bg_castle_ramparts.jpg",
 ): void {
   ctx.fillStyle = "#1a120c";
   ctx.fillRect(0, 0, w, h);
-  drawCover(ctx, "bg_castle_ramparts.jpg", 0, 0, w, h, parallaxX);
+  drawCover(ctx, bg, 0, 0, w, h, parallaxX);
   if (vignette) {
     ctx.fillStyle = "rgba(8, 6, 12, 0.62)";
     ctx.fillRect(0, 0, w, h);
@@ -267,6 +268,7 @@ export function drawKnight(
     spin?: number;
     vx?: number;
     slashPose?: SlashPose | null;
+    runFrame?: number;
   },
 ): void {
   ctx.save();
@@ -283,53 +285,36 @@ export function drawKnight(
   }
 
   const pose = opts.slashPose ?? (opts.slash > 0 ? { progress: 1 - opts.slash, combo: 2, air: false } : null);
-  const moving = Math.abs(opts.vx ?? 0) > 20 || opts.walk > 0;
-  const bob = opts.air || pose ? 0 : Math.sin(opts.walk * 12) * h * 0.035;
+  const moving = Math.abs(opts.vx ?? 0) > 20;
   let lean = opts.air
-    ? Math.max(-0.28, Math.min(0.28, (opts.vx ?? 0) * 0.0007))
+    ? Math.max(-0.18, Math.min(0.18, (opts.vx ?? 0) * 0.00055))
     : moving
-      ? facing * 0.08
+      ? facing * 0.05
       : 0;
-  let scaleX = 1;
-  let scaleY = 1;
   let lunge = 0;
-  let bladeRot = 0;
 
   if (pose) {
     const phase = slashPhase(pose.progress);
     if (phase === "windup") {
-      const u = pose.progress / 0.22;
-      lean = -0.28 * u;
-      scaleX = 1 - 0.08 * u;
-      scaleY = 1 + 0.08 * u;
-      lunge = -h * 0.06 * u;
-      bladeRot = pose.air ? -0.35 : pose.combo === 3 ? 0.45 : pose.combo === 1 ? -0.85 : -0.2;
+      lunge = -h * 0.04 * (pose.progress / 0.22);
     } else if (phase === "strike") {
       const u = (pose.progress - 0.22) / 0.36;
-      lean = -0.28 + 0.52 * u;
-      scaleX = 0.92 + 0.28 * u;
-      scaleY = 1.08 - 0.22 * u;
-      lunge = -h * 0.06 + h * 0.2 * u;
-      bladeRot = swingAngle(pose, u);
+      lunge = -h * 0.04 + h * 0.12 * u;
     } else {
       const u = (pose.progress - 0.58) / 0.42;
-      const ease = 1 - u;
-      lean = 0.24 * ease;
-      scaleX = 1.2 - 0.2 * u;
-      scaleY = 0.86 + 0.14 * u;
-      lunge = h * 0.14 * ease;
-      bladeRot = swingAngle(pose, 1) * ease;
+      lunge = h * 0.08 * (1 - u);
     }
+    lean = 0;
   }
 
-  ctx.translate(x + facing * lunge, y + bob);
+  ctx.translate(x + facing * lunge, y);
   ctx.rotate(lean * facing);
-  ctx.scale(scaleX, scaleY);
-  const sprite = pose && pose.progress >= 0.16 ? "knight_slash.png" : "knight_run.png";
+  const sprite = knightSprite(pose, opts.runFrame ?? 0, moving, opts.air);
   drawSprite(ctx, sprite, 0, 0, h * 1.02, {
-    flip: facing < 0,
+    flip: knightFlip(facing),
     anchor: "feet",
-    rotation: bladeRot * facing,
+    scaleRef: "knight_run_1.png",
+    scaleY: knightScale(sprite),
   });
 
   if (pose && pose.progress >= 0.18) drawSwordCrescent(ctx, h, facing, pose);
@@ -343,11 +328,37 @@ export function drawKnight(
   ctx.restore();
 }
 
-function swingAngle(pose: SlashPose, u: number): number {
-  if (pose.air) return -0.4 + 1.35 * u;
-  if (pose.combo === 1) return -0.95 + 1.15 * u;
-  if (pose.combo === 3) return 0.55 - 1.25 * u;
-  return -0.15 + 0.45 * u;
+const RUN_FRAMES = ["knight_run_1.png", "knight_run_2.png", "knight_run_3.png", "knight_run_4.png"] as const;
+const SWING_FRAMES = ["knight_swing_1.png", "knight_swing_2.png", "knight_swing_3.png"] as const;
+
+function knightSprite(
+  pose: SlashPose | null,
+  runFrame: number,
+  moving: boolean,
+  air: boolean,
+): (typeof RUN_FRAMES)[number] | (typeof SWING_FRAMES)[number] | "knight_run.png" {
+  if (pose) {
+    if (pose.progress < 0.22) return SWING_FRAMES[0];
+    if (pose.progress < 0.58) return SWING_FRAMES[1];
+    return SWING_FRAMES[2];
+  }
+  if (moving && !air) return RUN_FRAMES[Math.abs(Math.floor(runFrame)) % RUN_FRAMES.length];
+  return "knight_run.png";
+}
+
+function knightFlip(facing: number): boolean {
+  // Idle, run, and swing frames are all drawn facing right.
+  return facing < 0;
+}
+
+function knightScale(
+  sprite: (typeof RUN_FRAMES)[number] | (typeof SWING_FRAMES)[number] | "knight_run.png",
+): number {
+  // Swing exports are cropped tighter than the run cycle, so match helmet and boot size.
+  if (sprite === "knight_swing_1.png") return 1.2;
+  if (sprite === "knight_swing_2.png") return 1.32;
+  if (sprite === "knight_swing_3.png") return 1.16;
+  return 1;
 }
 
 function drawSwordCrescent(
@@ -392,11 +403,14 @@ export function drawSkeleton(
   t: number,
   shielded: boolean,
   telegraph: number,
+  flash = 0,
 ): void {
-  const bob = Math.sin(t * 6 + x) * 1.4;
-  drawSprite(ctx, "enemy_skeleton.png", x, y + bob, h, {
+  const frame = Math.floor(t * 8 + x * 0.01) % 2 === 0 ? "enemy_skeleton_1.png" : "enemy_skeleton_2.png";
+  drawSprite(ctx, telegraph > 0 ? "enemy_skeleton_2.png" : frame, x, y, h, {
     flip: facing > 0,
     anchor: "feet",
+    scaleRef: "enemy_skeleton_1.png",
+    flash,
   });
   if (shielded) {
     ctx.save();
@@ -422,11 +436,14 @@ export function drawGoblin(
   facing: number,
   t: number,
   telegraph: number,
+  flash = 0,
 ): void {
-  const bob = Math.sin(t * 8 + x) * 1.3;
-  drawSprite(ctx, "enemy_goblin.png", x, y + bob, h, {
+  const frame = Math.floor(t * 9 + x * 0.01) % 2 === 0 ? "enemy_goblin_1.png" : "enemy_goblin_2.png";
+  drawSprite(ctx, telegraph > 0 ? "enemy_goblin_2.png" : frame, x, y, h, {
     flip: facing > 0,
     anchor: "feet",
+    scaleRef: "enemy_goblin_1.png",
+    flash,
   });
   if (telegraph > 0) {
     ctx.strokeStyle = `rgba(255,80,40,${0.45 + telegraph * 0.4})`;
@@ -470,6 +487,23 @@ export function drawSkeletonKing(
     ctx.arc(x, y - h * 0.45, h * 0.62, -0.6, 0.9);
     ctx.stroke();
   }
+}
+
+export function drawWorldBoss(
+  ctx: CanvasRenderingContext2D,
+  sprite: "boss_goblin_king.png" | "boss_magma_golem.png" | "boss_skeleton_king.png",
+  x: number,
+  y: number,
+  h: number,
+  facing: number,
+  flash = 0,
+): void {
+  drawSprite(ctx, sprite, x, y, h, {
+    // Boss art faces left, toward a knight approaching from the left.
+    flip: facing > 0,
+    anchor: "feet",
+    flash,
+  });
 }
 
 export function drawBumperMini(

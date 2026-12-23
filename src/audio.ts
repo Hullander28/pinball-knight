@@ -93,6 +93,25 @@ export class AudioBus {
     this.tone(1320, 0.1, "square", 0.18, 0, 0.05);
   }
 
+  kick(): void {
+    this.tone(180, 0.06, "square", 0.34, 220);
+    this.noise(0.05, 0.22, 500);
+    this.tone(640, 0.08, "triangle", 0.16, -80, 0.02);
+  }
+
+  orbit(): void {
+    this.tone(740, 0.07, "square", 0.2);
+    this.tone(988, 0.08, "square", 0.18, 0, 0.06);
+    this.tone(1318, 0.12, "triangle", 0.16, 0, 0.12);
+  }
+
+  multiball(): void {
+    this.tone(523, 0.1, "square", 0.22);
+    this.tone(659, 0.1, "square", 0.22, 0, 0.08);
+    this.tone(784, 0.12, "square", 0.22, 0, 0.16);
+    this.tone(1046, 0.2, "triangle", 0.2, 0, 0.26);
+  }
+
   bumper(): void {
     this.tone(520, 0.08, "square", 0.28, 80);
     this.tone(780, 0.1, "triangle", 0.18, 0, 0.03);

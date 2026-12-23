@@ -5,7 +5,7 @@ import {
   comicText,
   drawCyanTrail,
   drawRampartBackdrop,
-  drawSkeletonKing,
+  drawWorldBoss,
   drawSprite,
   ink,
   roundRect,
@@ -25,10 +25,13 @@ const DRAIN_R = 418;
 const GRAVITY = 1280;
 const MAX_SPEED = 2500;
 
+export type WorldId = 1 | 2 | 3;
+
 export interface PinballConfig {
   title: string;
   target: number;
   boss: boolean;
+  world: WorldId;
   centerPost: boolean;
   startMult: number;
   ballSpeed: number;
@@ -63,6 +66,27 @@ interface Drop {
   w: number;
   h: number;
   down: boolean;
+}
+
+interface Ball {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  spin: number;
+  trail: { x: number; y: number }[];
+  live: boolean;
+  held: boolean;
+  enteredPlay: boolean;
+  orbit: number;
+  orbitDir: number;
+  fireT: number;
+}
+
+interface LockTarget {
+  x: number;
+  y: number;
+  lit: boolean;
 }
 
 interface Flipper {
@@ -129,7 +153,19 @@ export class PinballMode {
   drops: Drop[] = [];
   flipL: Flipper;
   flipR: Flipper;
-  slingFlash = 0;
+  slingFlashL = 0;
+  slingFlashR = 0;
+  slingHits = 0;
+  slingCd = 0;
+  orbitCd = 0;
+  private activeBall: Ball | null = null;
+  balls: Ball[] = [];
+  locks: LockTarget[] = [];
+  multiball = false;
+  orbitMult = 1;
+  anvilHits = 0;
+  kickbackT = 0;
+  shieldHp = 2;
   bossCrystal = { x: 384, y: 168 };
 
   constructor(
@@ -158,8 +194,113 @@ export class PinballMode {
       omega: 0,
       side: 1,
     };
-    this.bossCrystal = crystalWorld(384, 268, 250, -1);
+    this.bossCrystal = this.weakPoint();
+    this.locks = [
+      { x: 586, y: 430, lit: false },
+      { x: 586, y: 508, lit: false },
+      { x: 586, y: 586, lit: false },
+    ];
+    if (this.cfg.world === 2) {
+      this.drops = [
+        { x: 96, y: 478, w: 40, h: 68, down: false },
+        { x: 144, y: 478, w: 40, h: 68, down: false },
+        { x: 192, y: 478, w: 40, h: 68, down: false },
+      ];
+    }
+    if (this.cfg.world === 3) {
+      this.drops = [
+        { x: 108, y: 488, w: 28, h: 62, down: false },
+        { x: 146, y: 488, w: 28, h: 62, down: false },
+        { x: 184, y: 488, w: 28, h: 62, down: false },
+      ];
+    }
+    if (this.cfg.boss) {
+      for (const bumper of this.bumpers) bumper.y += 78;
+    }
     this.resetBall();
+  }
+
+  private scoreMult(): number {
+    return this.mult * this.orbitMult * (this.multiball ? 2 : 1);
+  }
+
+  private weakPoint(): { x: number; y: number } {
+    // Boss sprites face left and are drawn unflipped on the pinball table.
+    if (this.cfg.world === 1) return spritePoint("boss_goblin_king.png", 384, 304, 276, 1, 218.5 / 384, 129.6 / 349);
+    if (this.cfg.world === 2) return spritePoint("boss_magma_golem.png", 384, 304, 276, 1, 0.547, 0.328);
+    return crystalWorld(384, 304, 276, 1);
+  }
+
+  ballCount(): number {
+    return this.balls.filter((ball) => ball.live || ball.held).length;
+  }
+
+  launchForTest(): void {
+    const ball = this.balls[0];
+    if (!ball) return;
+    this.pullBall(ball);
+    ball.held = false;
+    ball.live = true;
+    ball.vy = -1900;
+    ball.enteredPlay = false;
+    this.live = true;
+    this.pushBall(ball);
+  }
+
+  beginMultiball(): void {
+    for (const lock of this.locks) lock.lit = true;
+    this.startMultiball();
+  }
+
+  forceOrbit(): void {
+    this.completeOrbit();
+  }
+
+  drainOneForTest(): void {
+    const ball = this.balls.find((item) => item.live);
+    if (!ball) return;
+    ball.enteredPlay = true;
+    ball.x = 384;
+    ball.y = TABLE_H + 40;
+    this.drainBall(ball);
+    this.balls = this.balls.filter((item) => item.live || item.held);
+    if (this.multiball && this.ballCount() <= 1) this.multiball = this.ballCount() > 1;
+    if (this.balls.length === 0) {
+      this.drained = true;
+      this.live = false;
+    } else {
+      this.syncPrimary();
+    }
+  }
+
+  orbitShotForTest(): void {
+    const ball = this.balls[0];
+    if (!ball) return;
+    ball.held = false;
+    ball.live = true;
+    ball.enteredPlay = true;
+    ball.x = 150;
+    ball.y = 236;
+    ball.vx = 720;
+    ball.vy = -40;
+    ball.orbit = 0;
+    ball.orbitDir = 0;
+    this.live = true;
+    this.syncPrimary();
+  }
+
+  forceSling(): void {
+    const ball = this.balls.find((item) => item.live) ?? this.balls[0];
+    if (!ball) return;
+    ball.held = false;
+    ball.live = true;
+    ball.enteredPlay = true;
+    ball.x = 168;
+    ball.y = 846;
+    ball.vx = -420;
+    ball.vy = -80;
+    this.live = true;
+    this.syncPrimary();
   }
 
   private buildTable(): void {
@@ -227,9 +368,9 @@ export class PinballMode {
       ),
       ...poly(
         [
-          [78, 800],
-          [132, 842],
-          [188, 886],
+          [74, 792],
+          [132, 838],
+          [188, 884],
           [228, 918],
         ],
         1.2,
@@ -237,9 +378,9 @@ export class PinballMode {
       ),
       ...poly(
         [
-          [640, 808],
-          [590, 848],
-          [548, 890],
+          [646, 792],
+          [590, 838],
+          [548, 884],
           [530, 918],
         ],
         1.2,
@@ -284,13 +425,28 @@ export class PinballMode {
         0.35,
         "rail",
       ),
+      ...poly(
+        [
+          [118, 304],
+          [176, 262],
+          [250, 236],
+          [320, 224],
+          [384, 220],
+          [450, 226],
+          [518, 242],
+          [572, 268],
+          [608, 304],
+        ],
+        0.4,
+        "rail",
+      ),
     ];
     this.bumpers = [
-      { x: 230, y: 300, r: 34, flash: 0 },
-      { x: 360, y: 268, r: 34, flash: 0 },
-      { x: 500, y: 308, r: 34, flash: 0 },
-      { x: 286, y: 400, r: 34, flash: 0 },
-      { x: 430, y: 412, r: 34, flash: 0 },
+      { x: 230, y: 338, r: 34, flash: 0 },
+      { x: 360, y: 318, r: 34, flash: 0 },
+      { x: 500, y: 342, r: 34, flash: 0 },
+      { x: 286, y: 418, r: 34, flash: 0 },
+      { x: 430, y: 428, r: 34, flash: 0 },
     ];
     this.drops = [
       { x: 118, y: 500, w: 22, h: 54, down: false },
@@ -300,13 +456,23 @@ export class PinballMode {
   }
 
   resetBall(): void {
-    this.bx = LANE_X;
-    this.by = LANE_SPAWN_Y;
-    this.vx = 0;
-    this.vy = 0;
-    this.spin = 0;
-    this.trail = [];
-    this.live = false;
+    this.balls = [{
+      x: LANE_X,
+      y: LANE_SPAWN_Y,
+      vx: 0,
+      vy: 0,
+      spin: 0,
+      trail: [],
+      live: false,
+      held: true,
+      enteredPlay: false,
+      orbit: 0,
+      orbitDir: 0,
+      fireT: 0,
+    }];
+    this.multiball = false;
+    this.kickbackT = this.cfg.world === 3 ? 8 : 0;
+    this.syncPrimary();
     this.plunger = 0;
     this.charging = false;
     this.tilted = false;
@@ -315,7 +481,34 @@ export class PinballMode {
     this.centerPostT = 0;
     this.skillDone = false;
     this.drained = false;
-    this.enteredPlay = false;
+  }
+
+  private pullBall(ball: Ball): void {
+    this.bx = ball.x;
+    this.by = ball.y;
+    this.vx = ball.vx;
+    this.vy = ball.vy;
+    this.spin = ball.spin;
+    this.trail = ball.trail;
+    this.live = ball.live;
+    this.enteredPlay = ball.enteredPlay;
+  }
+
+  private pushBall(ball: Ball): void {
+    ball.x = this.bx;
+    ball.y = this.by;
+    ball.vx = this.vx;
+    ball.vy = this.vy;
+    ball.spin = this.spin;
+    ball.trail = this.trail;
+    ball.live = this.live;
+    ball.enteredPlay = this.enteredPlay;
+  }
+
+  private syncPrimary(): void {
+    const ball = this.balls.find((item) => item.live) ?? this.balls[0];
+    if (!ball) return;
+    this.pullBall(ball);
   }
 
   update(dt: number, input: Input): PinballResult {
@@ -323,17 +516,30 @@ export class PinballMode {
     this.fx.update(dt);
     this.messageT = Math.max(0, this.messageT - dt);
     this.bossFlash = Math.max(0, this.bossFlash - dt);
-    this.slingFlash = Math.max(0, this.slingFlash - dt);
+    this.slingFlashL = Math.max(0, this.slingFlashL - dt);
+    this.slingFlashR = Math.max(0, this.slingFlashR - dt);
+    this.slingCd = Math.max(0, this.slingCd - dt);
+    this.orbitCd = Math.max(0, this.orbitCd - dt);
     this.drainLock = Math.max(0, this.drainLock - dt);
     this.skillWindow = Math.max(0, this.skillWindow - dt);
     this.centerPostT = Math.max(0, this.centerPostT - dt);
+    this.kickbackT = Math.max(0, this.kickbackT - dt);
     for (const b of this.bumpers) b.flash = Math.max(0, b.flash - dt);
+    if (this.cfg.boss && this.cfg.world === 1) {
+      for (let i = 0; i < this.bumpers.length; i++) {
+        const b = this.bumpers[i];
+        b.x = Math.max(180, Math.min(540, b.x + Math.sin(this.time * 1.4 + i) * 18 * dt));
+        b.y = Math.max(330, Math.min(520, b.y + Math.cos(this.time * 1.1 + i) * 12 * dt));
+      }
+    }
 
     if (this.fx.hitstop > 0) return this.result();
 
     this.updateFlippers(dt, input);
 
-    if (!this.live) {
+    const held = this.balls.find((ball) => ball.held);
+    if (held) {
+      this.pullBall(held);
       if (input.plunger) {
         this.charging = true;
         this.plunger = Math.min(1, this.plunger + dt * 0.85);
@@ -342,11 +548,13 @@ export class PinballMode {
         this.vy = -power;
         this.vx = -20;
         this.live = true;
+        held.held = false;
+        held.live = true;
         this.charging = false;
         this.audio.plunger();
         this.skillWindow = 1.8;
         if (this.plunger > 0.72 && this.plunger < 0.92) {
-          this.score += 1500 * this.mult;
+          this.score += 1500 * this.scoreMult();
           this.skillDone = true;
           this.audio.skill();
           this.fx.float(384, 460, "SKILL SHOT!", PAL.cyanLite);
@@ -355,15 +563,18 @@ export class PinballMode {
         }
         this.plunger = 0;
       }
-      return this.checkEnd();
+      this.pushBall(held);
     }
 
-    if (input.nudgePressed && !this.tilted) {
-      this.vx += (Math.random() - 0.5) * 110;
-      this.vy -= 50;
+    if (input.nudgePressed && !this.tilted && this.balls.some((ball) => ball.live)) {
       this.tilt += 0.22;
       this.fx.shake = 10;
       this.audio.flipper();
+      for (const ball of this.balls) {
+        if (!ball.live) continue;
+        ball.vx += (Math.random() - 0.5) * 110;
+        ball.vy -= 50;
+      }
       if (this.tilt >= 1) {
         this.tilted = true;
         this.audio.tilt();
@@ -373,32 +584,30 @@ export class PinballMode {
     }
     this.tilt = Math.max(0, this.tilt - dt * 0.08);
 
-    const steps = 10;
-    const sdt = dt / steps;
-    for (let i = 0; i < steps; i++) this.step(sdt);
+    for (const ball of this.balls) {
+      if (!ball.live) continue;
+      this.activeBall = ball;
+      this.pullBall(ball);
+      const steps = 10;
+      const sdt = dt / steps;
+      for (let i = 0; i < steps; i++) this.step(sdt);
+      this.spin += (this.vx * dt) / BALL_R;
+      this.trail.push({ x: this.bx, y: this.by });
+      if (this.trail.length > 12) this.trail.shift();
+      if (this.bx < 640) this.enteredPlay = true;
+      ball.fireT = Math.max(0, ball.fireT - dt);
+      this.trackOrbit(ball);
+      this.pushBall(ball);
+      if (ball.y > TABLE_H + 18 && this.drainLock <= 0) this.drainBall(ball);
+    }
 
-    this.spin += (this.vx * dt) / BALL_R;
-    this.trail.push({ x: this.bx, y: this.by });
-    if (this.trail.length > 12) this.trail.shift();
-
-    if (this.bx < 640) this.enteredPlay = true;
-
-    if (this.by > TABLE_H + 18 && this.drainLock <= 0) {
-      if (!this.enteredPlay && this.bx > 650) {
-        this.resetBall();
-      } else if (this.cfg.centerPost && !this.centerPostUsed && this.bx > DRAIN_L && this.bx < DRAIN_R) {
-        this.centerPostUsed = true;
-        this.centerPostT = 1.4;
-        this.by = 900;
-        this.vy = -520;
-        this.vx *= 0.4;
-        this.audio.bumper();
-        this.fx.float(384, 860, "CENTER POST");
-      } else {
-        this.drained = true;
-        this.live = false;
-        this.audio.drain();
-      }
+    this.balls = this.balls.filter((ball) => ball.live || ball.held);
+    if (this.multiball && this.ballCount() <= 1) this.multiball = false;
+    if (this.balls.length === 0) {
+      this.drained = true;
+      this.live = false;
+    } else {
+      this.syncPrimary();
     }
 
     if (this.score >= this.cfg.target && !this.cfg.boss) {
@@ -411,6 +620,101 @@ export class PinballMode {
       this.cleared = true;
     }
     return this.checkEnd();
+  }
+
+  private drainBall(ball: Ball): void {
+    if (!ball.enteredPlay && ball.x > 650) {
+      ball.held = true;
+      ball.live = false;
+      ball.x = LANE_X;
+      ball.y = LANE_SPAWN_Y;
+      ball.vx = 0;
+      ball.vy = 0;
+      return;
+    }
+    if (this.cfg.world === 3 && this.kickbackT > 0 && ball.x < 120) {
+      ball.y = 860;
+      ball.vy = -780;
+      ball.vx = 220;
+      this.kickbackT = 0;
+      this.audio.kick();
+      this.fx.float(80, 820, "FROST KICKBACK");
+      return;
+    }
+    if (this.cfg.centerPost && !this.centerPostUsed && ball.x > DRAIN_L && ball.x < DRAIN_R && this.ballCount() <= 1) {
+      this.centerPostUsed = true;
+      this.centerPostT = 1.4;
+      ball.y = 900;
+      ball.vy = -520;
+      ball.vx *= 0.4;
+      this.audio.bumper();
+      this.fx.float(384, 860, "CENTER POST");
+      return;
+    }
+    ball.live = false;
+    this.audio.drain();
+  }
+
+  private trackOrbit(ball: Ball): void {
+    if (this.by > 318 || this.by < 150) {
+      if (this.by > 360) {
+        ball.orbit = 0;
+        ball.orbitDir = 0;
+      }
+      return;
+    }
+    if (ball.orbit === 0 && this.bx < 200 && this.vx > 20) {
+      ball.orbit = 1;
+      ball.orbitDir = 1;
+    } else if (ball.orbit === 0 && this.bx > 540 && this.vx < -20) {
+      ball.orbit = 1;
+      ball.orbitDir = -1;
+    } else if (ball.orbit === 1 && this.bx > 300 && this.bx < 470) {
+      ball.orbit = 2;
+    } else if (ball.orbit === 2 && ball.orbitDir > 0 && this.bx > 540 && this.vx > 0) {
+      ball.orbit = 0;
+      this.completeOrbit();
+    } else if (ball.orbit === 2 && ball.orbitDir < 0 && this.bx < 210 && this.vx < 0) {
+      ball.orbit = 0;
+      this.completeOrbit();
+    }
+  }
+
+  private completeOrbit(): void {
+    if (this.orbitCd > 0) return;
+    this.orbitCd = 0.8;
+    if (this.orbitMult < 5) this.orbitMult += 1;
+    this.score += 800 * this.scoreMult();
+    this.audio.orbit();
+    this.fx.punch(8, 0.04);
+    this.message = `${this.orbitMult}X ORBIT!`;
+    this.messageT = 1.5;
+    this.fx.float(384, 210, `${this.orbitMult}X ORBIT!`, PAL.goldLite);
+  }
+
+  private startMultiball(): void {
+    if (this.multiball) return;
+    this.multiball = true;
+    this.audio.multiball();
+    this.fx.flash = 0.8;
+    this.message = "MULTIBALL!!";
+    this.messageT = 2;
+    for (let i = 0; i < 2; i++) {
+      this.balls.push({
+        x: 300 + i * 140,
+        y: 250,
+        vx: i === 0 ? -180 : 180,
+        vy: 120,
+        spin: 0,
+        trail: [],
+        live: true,
+        held: false,
+        enteredPlay: true,
+        orbit: 0,
+        orbitDir: 0,
+        fireT: 0,
+      });
+    }
   }
 
   private checkEnd(): PinballResult {
@@ -456,6 +760,7 @@ export class PinballMode {
     for (const s of this.segs) this.collideSeg(s);
     for (const b of this.bumpers) this.collideBumper(b);
     for (const d of this.drops) this.collideDrop(d);
+    this.collideLocks();
     this.collideFlipper(this.flipL);
     this.collideFlipper(this.flipR);
     if (this.centerPostT > 0) {
@@ -490,12 +795,18 @@ export class PinballMode {
       const bounce = s.kind === "sling" ? 1.25 : s.bounce;
       this.vx -= (1 + bounce) * vn * nx;
       this.vy -= (1 + bounce) * vn * ny;
-      if (s.kind === "sling") {
-        this.score += 50 * this.mult;
-        this.slingFlash = 0.12;
-        this.audio.bumper();
-        this.fx.burst(hit.x, hit.y, PAL.gold, 6, 160);
-        this.fx.stars(hit.x, hit.y, 3);
+      if (s.kind === "sling" && this.slingCd <= 0) {
+        const dir = hit.x < 384 ? 1 : -1;
+        this.vx += dir * 520;
+        this.vy -= 220;
+        this.score += 75 * this.scoreMult();
+        if (dir > 0) this.slingFlashL = 0.16;
+        else this.slingFlashR = 0.16;
+        this.slingHits += 1;
+        this.slingCd = 0.12;
+        this.audio.kick();
+        this.fx.burst(hit.x, hit.y, PAL.goldLite, 8, 200);
+        this.fx.stars(hit.x, hit.y, 4);
       }
     }
   }
@@ -525,10 +836,17 @@ export class PinballMode {
   private collideBumper(b: Bumper): void {
     if (!this.collideCircle(b.x, b.y, b.r, 0.9, true)) return;
     b.flash = 0.16;
-    this.score += 250 * this.mult;
+    const molten = this.cfg.world === 2;
+    if (molten) {
+      const sp = Math.hypot(this.vx, this.vy) || 1;
+      this.vx += (this.vx / sp) * 220;
+      this.vy += (this.vy / sp) * 220;
+      if (this.activeBall) this.activeBall.fireT = 1.1;
+    }
+    this.score += (molten ? 350 : 250) * this.scoreMult();
     this.charge = Math.min(1, this.charge + 0.18);
     this.audio.bumper();
-    this.fx.burst(b.x, b.y, PAL.mushroomLite, 10, 200);
+    this.fx.burst(b.x, b.y, molten ? "#ff7a18" : PAL.mushroomLite, molten ? 16 : 10, molten ? 280 : 200);
     this.fx.stars(b.x, b.y - 8, 6);
     this.fx.coins(b.x, b.y, 4);
     this.fx.punch(6, 0.03);
@@ -544,14 +862,17 @@ export class PinballMode {
     if (dist >= BALL_R) return;
     d.down = true;
     this.dropsDown += 1;
-    this.score += 400 * this.mult;
+    this.score += 400 * this.scoreMult();
+    if (this.cfg.world === 2) this.anvilHits += 1;
+    if (this.cfg.world === 3) this.kickbackT = 8;
     this.audio.hit();
-    this.fx.burst(d.x + d.w / 2, d.y + d.h / 2, PAL.silver, 8, 160);
+    this.fx.burst(d.x + d.w / 2, d.y + d.h / 2, this.cfg.world === 3 ? PAL.cyanLite : this.cfg.world === 2 ? "#ff7a18" : PAL.goldLite, 10, 180);
+    if (this.cfg.world === 3) this.audio.shatter();
     if (this.dropsDown >= 3) {
       this.rampLit = true;
       this.mult = Math.max(this.mult, 3);
       this.audio.skill();
-      this.message = "DRAWBRIDGE RAMP LIT — 3X";
+      this.message = this.cfg.world === 2 ? "FORGE ANVIL LIT — 3X" : this.cfg.world === 3 ? "ICE CRYSTALS SHATTERED — 3X" : "ROYAL SHIELDS DOWN — 3X";
       this.messageT = 1.8;
     }
     const nx = dist === 0 ? 0 : dx / dist;
@@ -592,7 +913,7 @@ export class PinballMode {
 
   private tryRamp(): void {
     if (this.bx > 560 && this.bx < 640 && this.by > 250 && this.by < 340 && this.vy < 0) {
-      this.score += 2000 * this.mult;
+      this.score += 2000 * this.scoreMult();
       this.audio.skill();
       this.fx.float(this.bx, this.by, "DRAWBRIDGE 3X");
       this.fx.coins(this.bx, this.by, 8);
@@ -605,11 +926,19 @@ export class PinballMode {
   private collideBoss(): void {
     const { x: cx, y: cy } = this.bossCrystal;
     if (!this.collideCircle(cx, cy, 28, 1.1, true)) return;
-    const dmg = 1 + (this.charge >= 1 ? 2 : 0);
+    if (this.cfg.world === 3 && this.shieldHp > 0) {
+      this.shieldHp -= 1;
+      this.audio.hit();
+      this.fx.float(cx, cy + 36, "BONE SHIELD");
+      return;
+    }
+    const anvilBonus = this.cfg.world === 2 && this.anvilHits > 0 ? 2 : 0;
+    if (anvilBonus) this.anvilHits -= 1;
+    const dmg = 1 + (this.charge >= 1 ? 2 : 0) + anvilBonus;
     this.bossHp -= dmg;
     this.charge = 0;
     this.bossFlash = 0.2;
-    this.score += 2500 * this.mult;
+    this.score += 2500 * this.scoreMult();
     this.audio.shatter();
     this.fx.burst(cx, cy, PAL.cyan, 18, 260);
     this.fx.stars(cx, cy, 7);
@@ -624,7 +953,8 @@ export class PinballMode {
 
   frame(viewW: number, viewH: number): { x: number; y: number; w: number; h: number } {
     const short = viewH < 520;
-    const padTop = short ? 34 : 62;
+    const narrow = viewW < 520;
+    const padTop = short ? 78 : narrow ? 176 : 124;
     const padBot = short ? 14 : viewW < 700 ? 118 : 28;
     const availH = viewH - padTop - padBot;
     const availW = viewW < viewH ? viewW * 0.98 : Math.min(viewW * 0.46, availH * (TABLE_W / TABLE_H));
@@ -641,25 +971,52 @@ export class PinballMode {
     const { x: ox, y: oy, w } = this.frame(viewW, viewH);
     const scale = w / TABLE_W;
 
-    drawRampartBackdrop(ctx, viewW, viewH, this.time * 12, true);
+    const bg = this.cfg.world === 2 ? "bg_lava_forge.jpg" : this.cfg.world === 3 ? "bg_frozen_crypt.jpg" : "bg_castle_ramparts.jpg";
+    drawRampartBackdrop(ctx, viewW, viewH, this.time * 12, true, bg);
 
     ctx.save();
     ctx.translate(ox + (Math.random() - 0.5) * this.fx.shake, oy + (Math.random() - 0.5) * this.fx.shake);
     ctx.scale(scale, scale);
 
-    const field = image("playfield_courtyard.jpg");
+    const fieldName = this.cfg.world === 2 ? "playfield_lava_forge.jpg" : this.cfg.world === 3 ? "playfield_frozen_crypt.jpg" : "playfield_courtyard.jpg";
+    const field = image(fieldName);
     ctx.drawImage(field, 0, 0, TABLE_W, TABLE_H);
     ink(ctx, 6);
     ctx.strokeRect(2, 2, TABLE_W - 4, TABLE_H - 4);
 
+    this.drawOrbit(ctx);
+
     if (this.cfg.boss) {
-      const kingH = 250;
-      drawSkeletonKing(ctx, 384, 268, kingH, -1, this.time, 0, true);
-      const pulse = 26 + Math.sin(this.time * 7) * 4;
-      this.bossCrystal = crystalWorld(384, 268, kingH, -1);
+      const kingH = 276;
+      const sprite = this.cfg.world === 2 ? "boss_magma_golem.png" : this.cfg.world === 3 ? "boss_skeleton_king.png" : "boss_goblin_king.png";
+      ctx.save();
+      ctx.fillStyle = this.cfg.world === 2 ? "rgba(18, 8, 4, 0.55)" : "rgba(8, 6, 12, 0.42)";
+      ctx.beginPath();
+      ctx.ellipse(384, 188, 176, 126, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (this.cfg.world === 2) {
+        ctx.fillStyle = "rgba(255, 140, 40, 0.38)";
+        ctx.beginPath();
+        ctx.ellipse(384, 176, 168, 118, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      drawWorldBoss(ctx, sprite, 384, 304, kingH, -1, this.bossFlash);
+      const pulse = 22 + Math.sin(this.time * 7) * 4;
+      this.bossCrystal = this.weakPoint();
+      if (this.cfg.world === 3 && this.shieldHp > 0) {
+        this.drawBoneShield(ctx, this.bossCrystal.x - 70, this.bossCrystal.y + 10);
+        this.drawBoneShield(ctx, this.bossCrystal.x + 70, this.bossCrystal.y + 10);
+      }
       ctx.beginPath();
       ctx.arc(this.bossCrystal.x, this.bossCrystal.y, pulse, 0, Math.PI * 2);
-      ctx.fillStyle = this.bossFlash > 0 ? "rgba(200,251,255,0.85)" : "rgba(62,240,255,0.28)";
+      ctx.fillStyle = this.bossFlash > 0
+        ? "rgba(200,251,255,0.85)"
+        : this.cfg.world === 2
+          ? "rgba(255, 140, 40, 0.42)"
+          : this.cfg.world === 1
+            ? "rgba(80, 230, 120, 0.38)"
+            : "rgba(62,240,255,0.28)";
       ctx.fill();
       ink(ctx, 3);
       ctx.stroke();
@@ -673,14 +1030,24 @@ export class PinballMode {
       comicText(ctx, "3X", 595, 290, 16, PAL.cyanLite, "center");
     }
 
-    for (const s of this.segs) {
-      if (s.kind !== "sling") continue;
-      ctx.strokeStyle = this.slingFlash > 0 ? PAL.goldLite : "rgba(180,35,58,0.0)";
-      ctx.lineWidth = 7;
+    this.drawSling(ctx, [[74, 792], [228, 918], [112, 942]], this.slingFlashL > 0);
+    this.drawSling(ctx, [[646, 792], [508, 918], [620, 942]], this.slingFlashR > 0);
+    for (const lock of this.locks) {
       ctx.beginPath();
-      ctx.moveTo(s.x1, s.y1);
-      ctx.lineTo(s.x2, s.y2);
+      ctx.arc(lock.x, lock.y, 22, 0, Math.PI * 2);
+      ctx.fillStyle = lock.lit ? PAL.goldLite : "rgba(18,12,8,0.88)";
+      ctx.fill();
+      ink(ctx, 3);
       ctx.stroke();
+      comicText(ctx, "LOCK", lock.x, lock.y, 11, lock.lit ? PAL.ink : PAL.goldLite, "center");
+    }
+    if (this.cfg.world === 3 && this.kickbackT > 0) {
+      ctx.fillStyle = "rgba(62,240,255,0.42)";
+      ctx.fillRect(38, 736, 86, 68);
+      ink(ctx, 3);
+      ctx.strokeRect(38, 736, 86, 68);
+      comicText(ctx, "KICKBACK", 81, 760, 11, PAL.cyanLite, "center");
+      comicText(ctx, `${Math.ceil(this.kickbackT)}s`, 81, 782, 14, PAL.goldLite, "center");
     }
 
     for (const b of this.bumpers) {
@@ -688,19 +1055,17 @@ export class PinballMode {
       drawSprite(ctx, "bumper_mushroom.png", b.x, b.y + b.r * 0.95, b.r * 2.45 * pulse, {
         anchor: "feet",
       });
+      if (this.cfg.world === 2) {
+        ctx.fillStyle = `rgba(255,122,24,${0.18 + b.flash * 0.45})`;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r * (1.15 + b.flash), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     for (const d of this.drops) {
       if (d.down) continue;
-      roundRect(ctx, d.x, d.y, d.w, d.h, 4);
-      ctx.fillStyle = PAL.silver;
-      ctx.fill();
-      ink(ctx, 3);
-      ctx.stroke();
-      ctx.fillStyle = PAL.crimson;
-      ctx.fillRect(d.x + 4, d.y + 10, d.w - 8, 10);
-      ink(ctx, 2);
-      ctx.strokeRect(d.x + 4, d.y + 10, d.w - 8, 10);
+      this.drawDrop(ctx, d);
     }
 
     this.drawFlipper(ctx, this.flipL);
@@ -721,30 +1086,162 @@ export class PinballMode {
     ctx.fillStyle = PAL.crimson;
     ctx.fillRect(LANE_X - 8, 806 - this.plunger * 54, 16, 8);
 
-    if (this.live) drawCyanTrail(ctx, this.trail);
-    drawSprite(ctx, "knight_ball.png", this.bx, this.by, BALL_DIAMETER, {
-      anchor: "center",
-      rotation: this.spin,
-    });
+    for (const ball of this.balls) {
+      if (!ball.live && !ball.held) continue;
+      if (ball.live) drawCyanTrail(ctx, ball.trail);
+      if (ball.fireT > 0) {
+        ctx.fillStyle = `rgba(255,122,24,${0.25 + ball.fireT * 0.35})`;
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, BALL_R * (1.4 + ball.fireT), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      drawSprite(ctx, "knight_ball.png", ball.x, ball.y, BALL_DIAMETER, {
+        anchor: "center",
+        rotation: ball.spin,
+      });
+    }
 
     this.fx.draw(ctx);
     ctx.restore();
 
-    comicText(ctx, this.cfg.title, 16, 22, 16, PAL.goldLite, "left");
-    comicText(ctx, `SCORE ${Math.floor(this.score)} / ${this.cfg.target}`, viewW / 2, 22, 16, PAL.white, "center");
+    const narrow = viewW < 520;
+    comicText(ctx, this.cfg.title, viewW / 2, narrow ? 128 : 78, 15, PAL.goldLite, "center");
+    comicText(ctx, `SCORE ${Math.floor(this.score)} / ${this.cfg.target}   ${this.orbitMult}X${this.multiball ? "  MULTIBALL" : ""}`, viewW / 2, narrow ? 148 : 96, 14, PAL.white, "center");
     if (this.cfg.boss) {
-      comicText(ctx, `KING ${Math.max(0, this.bossHp)}`, viewW - 16, 22, 16, PAL.cyanLite, "right");
+      comicText(ctx, `BOSS ${Math.max(0, this.bossHp)}`, narrow ? viewW / 2 : viewW - 16, narrow ? 188 : 58, 16, PAL.cyanLite, narrow ? "center" : "right");
     }
     if (this.tilted) comicText(ctx, "TILT", viewW / 2, viewH * 0.5, 42, PAL.crimsonLite, "center");
-    if (this.messageT > 0) comicText(ctx, this.message, viewW / 2, 48, 16, PAL.cyanLite, "center");
+    if (this.messageT > 0) comicText(ctx, this.message, viewW / 2, narrow ? 168 : 114, 16, PAL.cyanLite, "center");
     if (!this.live && !this.drained) {
       comicText(ctx, "HOLD SHOOT / SPACE  •  RELEASE TO LAUNCH", viewW / 2, viewH - 28, 13, PAL.white, "center");
     }
 
+    const tiltY = narrow ? 108 : 78;
     ctx.fillStyle = "#1a120c";
-    ctx.fillRect(16, 36, 90, 10);
+    ctx.fillRect(16, tiltY, 90, 10);
     ctx.fillStyle = this.tilt > 0.75 ? PAL.crimson : PAL.gold;
-    ctx.fillRect(16, 36, 90 * this.tilt, 10);
+    ctx.fillRect(16, tiltY, 90 * this.tilt, 10);
+  }
+
+  private collideLocks(): void {
+    for (const lock of this.locks) {
+      if (lock.lit) continue;
+      if (!this.collideCircle(lock.x, lock.y, 22, 0.7, false)) continue;
+      lock.lit = true;
+      this.score += 500 * this.scoreMult();
+      this.audio.hit();
+      this.fx.float(lock.x, lock.y - 18, "LOCK");
+      if (this.locks.every((item) => item.lit)) this.startMultiball();
+    }
+  }
+
+  private drawDrop(ctx: CanvasRenderingContext2D, d: Drop): void {
+    if (this.cfg.world === 3) {
+      ctx.beginPath();
+      ctx.moveTo(d.x + d.w / 2, d.y);
+      ctx.lineTo(d.x + d.w, d.y + d.h * 0.45);
+      ctx.lineTo(d.x + d.w / 2, d.y + d.h);
+      ctx.lineTo(d.x, d.y + d.h * 0.45);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(180, 236, 255, 0.92)";
+      ctx.fill();
+      ink(ctx, 3);
+      ctx.stroke();
+      return;
+    }
+    if (this.cfg.world === 2) {
+      roundRect(ctx, d.x - 6, d.y + 16, d.w + 12, 36, 5);
+      ctx.fillStyle = "#9aa1ab";
+      ctx.fill();
+      ink(ctx, 3);
+      ctx.stroke();
+      ctx.fillStyle = "#ff8a22";
+      ctx.fillRect(d.x, d.y + 28, d.w, 10);
+      comicText(ctx, "ANVIL", d.x + d.w / 2, d.y + 8, 12, PAL.goldLite, "center");
+      return;
+    }
+    roundRect(ctx, d.x, d.y, d.w, d.h, 6);
+    ctx.fillStyle = PAL.gold;
+    ctx.fill();
+    ink(ctx, 3);
+    ctx.stroke();
+    ctx.fillStyle = PAL.crimson;
+    ctx.beginPath();
+    ctx.moveTo(d.x + d.w / 2, d.y + 8);
+    ctx.lineTo(d.x + d.w - 5, d.y + 18);
+    ctx.lineTo(d.x + d.w / 2, d.y + d.h - 8);
+    ctx.lineTo(d.x + 5, d.y + 18);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawSling(ctx: CanvasRenderingContext2D, pts: [number, number][], flash: boolean): void {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(pts[1][0], pts[1][1]);
+    ctx.lineTo(pts[2][0], pts[2][1]);
+    ctx.closePath();
+    ctx.fillStyle = flash ? "rgba(255, 236, 150, 0.96)" : "rgba(196, 32, 52, 0.88)";
+    ctx.fill();
+    ink(ctx, 3);
+    ctx.stroke();
+  }
+
+  private drawBoneShield(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(26, -18);
+    ctx.lineTo(22, 22);
+    ctx.lineTo(0, 36);
+    ctx.lineTo(-22, 22);
+    ctx.lineTo(-26, -18);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(236, 228, 206, 0.94)";
+    ctx.fill();
+    ink(ctx, 3);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(120, 104, 78, 0.9)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, -22);
+    ctx.lineTo(0, 24);
+    ctx.moveTo(-14, -4);
+    ctx.lineTo(14, -4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawOrbit(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    ctx.strokeStyle = "rgba(62,240,255,0.28)";
+    ctx.lineWidth = 28;
+    ctx.beginPath();
+    ctx.arc(384, 262, 148, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(62,240,255,0.7)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(384, 250, 168, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(384, 274, 128, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+    for (let i = 0; i < 5; i++) {
+      const t = (this.time * 0.7 + i / 5) % 1;
+      const a = Math.PI * (1.08 + t * 0.84);
+      const x = 384 + Math.cos(a) * 148;
+      const y = 262 + Math.sin(a) * 148;
+      ctx.fillStyle = PAL.cyanLite;
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y);
+      ctx.lineTo(x - 5, y - 6);
+      ctx.lineTo(x - 5, y + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawFlipper(ctx: CanvasRenderingContext2D, f: Flipper): void {
@@ -785,10 +1282,22 @@ function crystalWorld(
   h: number,
   facing: number,
 ): { x: number; y: number } {
-  const img = image("boss_skeleton_king.png");
+  return spritePoint("boss_skeleton_king.png", x, feetY, h, facing, 157.8 / 361, 122.3 / 384);
+}
+
+function spritePoint(
+  name: "boss_goblin_king.png" | "boss_magma_golem.png" | "boss_skeleton_king.png",
+  x: number,
+  feetY: number,
+  h: number,
+  facing: number,
+  u: number,
+  v: number,
+): { x: number; y: number } {
+  const img = image(name);
   const w = h * (img.naturalWidth / img.naturalHeight);
-  const localX = (157.8 / img.naturalWidth - 0.5) * w;
-  const localY = (122.3 / img.naturalHeight) * h;
+  const localX = (u - 0.5) * w;
+  const localY = v * h;
   return {
     x: x + (facing < 0 ? -localX : localX),
     y: feetY - h + localY,

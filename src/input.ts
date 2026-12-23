@@ -33,6 +33,7 @@ export class Input {
 
   usingTouch = false;
   mode: ControlMode = "menu";
+  worldSelect = true;
   blocked = false;
 
   private keys = new Set<string>();
@@ -86,8 +87,9 @@ export class Input {
     this.renderTouch();
   }
 
-  setMode(mode: ControlMode): void {
+  setMode(mode: ControlMode, worldSelect = mode === "menu"): void {
     this.mode = mode;
+    this.worldSelect = worldSelect;
     this.renderTouch();
   }
 
@@ -332,10 +334,19 @@ export class Input {
         <button class="btn plunger" data-act="plunger" style="${this.place("plunger", "pinball")}">SHOOT</button>
         <button class="btn nudge" data-act="nudge" style="${this.place("nudge", "pinball")}">NUDGE</button>
       `;
+    } else if (this.worldSelect) {
+      this.touchRoot.innerHTML = `
+        ${mutePause}
+        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">WORLD-</button>
+        <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);min-width:160px;height:56px;opacity:${this.settings.touchOpacity}">START</button>
+        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">WORLD+</button>
+      `;
     } else {
       this.touchRoot.innerHTML = `
         ${mutePause}
+        <button class="btn move" data-act="left" style="left:18%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">LEFT</button>
         <button class="btn jump" data-act="confirm" style="left:50%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);min-width:160px;height:56px;opacity:${this.settings.touchOpacity}">START</button>
+        <button class="btn move" data-act="right" style="left:82%;top:auto;right:auto;bottom:28px;transform:translateX(-50%);opacity:${this.settings.touchOpacity}">RIGHT</button>
       `;
     }
   }

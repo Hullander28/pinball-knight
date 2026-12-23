@@ -152,11 +152,17 @@ body,
 
 #title-controls {
   left: 50%;
-  bottom: max(96px, env(safe-area-inset-bottom));
+  bottom: max(22px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   min-width: 148px;
   height: 44px;
   border-radius: 14px;
+}
+
+@media (max-width: 520px), (orientation: portrait) {
+  #title-controls {
+    bottom: max(168px, env(safe-area-inset-bottom));
+  }
 }
 
 #hud-gear {

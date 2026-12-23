@@ -1,22 +1,47 @@
 export const ASSET_FILES = [
   "bg_castle_ramparts.jpg",
+  "bg_lava_forge.jpg",
+  "bg_frozen_crypt.jpg",
   "tile_stone.jpg",
   "tile_wood.jpg",
   "knight_run.png",
+  "knight_run_1.png",
+  "knight_run_2.png",
+  "knight_run_3.png",
+  "knight_run_4.png",
   "knight_slash.png",
+  "knight_swing_1.png",
+  "knight_swing_2.png",
+  "knight_swing_3.png",
   "knight_ball.png",
   "enemy_skeleton.png",
+  "enemy_skeleton_1.png",
+  "enemy_skeleton_2.png",
   "enemy_goblin.png",
+  "enemy_goblin_1.png",
+  "enemy_goblin_2.png",
   "boss_skeleton_king.png",
+  "boss_goblin_king.png",
+  "boss_magma_golem.png",
   "coin.png",
   "chest.png",
   "bumper_mushroom.png",
   "playfield_courtyard.jpg",
+  "playfield_lava_forge.jpg",
+  "playfield_frozen_crypt.jpg",
 ] as const;
 
 export type AssetName = (typeof ASSET_FILES)[number];
 
+interface ContentBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 const images = new Map<AssetName, HTMLImageElement>();
+const boxes = new Map<AssetName, ContentBox>();
 let stonePattern: CanvasPattern | null = null;
 let woodPattern: CanvasPattern | null = null;
 let ready = false;
@@ -52,6 +77,7 @@ export async function loadAssets(
     ASSET_FILES.map(async (name) => {
       const img = await loadImage(name);
       images.set(name, img);
+      boxes.set(name, measureContent(img));
       loaded += 1;
       onProgress?.(loaded, total);
     }),
@@ -99,20 +125,64 @@ export function drawSprite(
     scaleX?: number;
     scaleY?: number;
     alpha?: number;
+    scaleRef?: AssetName;
+    flash?: number;
   } = {},
 ): void {
   const img = image(name);
-  const aspect = img.naturalWidth / img.naturalHeight;
-  const h = height * (opts.scaleY ?? 1);
-  const w = h * aspect * (opts.scaleX ?? 1);
   ctx.save();
   ctx.translate(x, y);
   if (opts.rotation) ctx.rotate(opts.rotation);
   if (opts.flip) ctx.scale(-1, 1);
   if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
-  const dy = opts.anchor === "center" ? -h / 2 : -h;
-  ctx.drawImage(img, -w / 2, dy, w, h);
+  if (opts.flash && opts.flash > 0) ctx.filter = `brightness(${1 + opts.flash * 6})`;
+
+  if (opts.scaleRef && opts.anchor !== "center") {
+    const ref = contentBox(opts.scaleRef);
+    const box = contentBox(name);
+    const scale = (height / Math.max(1, ref.h)) * (opts.scaleY ?? 1);
+    const dw = img.naturalWidth * scale * (opts.scaleX ?? 1);
+    const dh = img.naturalHeight * scale;
+    const contentBottom = (box.y + box.h) * scale;
+    const contentMid = (box.x + box.w / 2) * scale * (opts.scaleX ?? 1);
+    ctx.drawImage(img, -contentMid, -contentBottom, dw, dh);
+  } else {
+    const aspect = img.naturalWidth / img.naturalHeight;
+    const h = height * (opts.scaleY ?? 1);
+    const w = h * aspect * (opts.scaleX ?? 1);
+    const dy = opts.anchor === "center" ? -h / 2 : -h;
+    ctx.drawImage(img, -w / 2, dy, w, h);
+  }
   ctx.restore();
+}
+
+function contentBox(name: AssetName): ContentBox {
+  return boxes.get(name) ?? { x: 0, y: 0, w: image(name).naturalWidth, h: image(name).naturalHeight };
+}
+
+function measureContent(img: HTMLImageElement): ContentBox {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let minX = canvas.width;
+  let minY = canvas.height;
+  let maxX = 0;
+  let maxY = 0;
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      if (data[(y * canvas.width + x) * 4 + 3] < 48) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < minX) return { x: 0, y: 0, w: canvas.width, h: canvas.height };
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
 }
 
 export function drawCover(
