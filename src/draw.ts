@@ -512,6 +512,14 @@ function crescentArc(pose: SlashPose): { start: number; end: number } {
   return { start: -0.85, end: 0.95 };
 }
 
+function enemyWalkPose(anim: number, facing: number, moving: boolean, lunging: boolean): { bob: number; lean: number } {
+  const stepping = moving && !lunging;
+  return {
+    bob: stepping ? Math.abs(Math.sin(anim * 7)) * 3 : 0,
+    lean: stepping ? facing * 0.05 : 0,
+  };
+}
+
 export function drawSkeleton(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -522,9 +530,15 @@ export function drawSkeleton(
   shielded: boolean,
   telegraph: number,
   flash = 0,
+  attackAnim = 0,
+  moving = false,
 ): void {
-  const frame = Math.floor(t * 8 + x * 0.01) % 2 === 0 ? "enemy_skeleton_1.png" : "enemy_skeleton_2.png";
-  drawSprite(ctx, telegraph > 0 ? "enemy_skeleton_2.png" : frame, x, y, h, {
+  const lunging = telegraph > 0 || attackAnim > 0;
+  const pose = enemyWalkPose(t, facing, moving, lunging);
+  ctx.save();
+  ctx.translate(x, y - pose.bob);
+  ctx.rotate(pose.lean);
+  drawSprite(ctx, lunging ? "enemy_skeleton_2.png" : "enemy_skeleton_1.png", 0, 0, h, {
     flip: facing > 0,
     anchor: "feet",
     lockEnemyBody: true,
@@ -532,7 +546,7 @@ export function drawSkeleton(
   });
   if (shielded) {
     ctx.save();
-    ctx.translate(x + facing * h * 0.28, y - h * 0.42);
+    ctx.translate(facing * h * 0.28, -h * 0.42);
     roundRect(ctx, -h * 0.08, -h * 0.16, h * 0.16, h * 0.32, 4);
     fillStroke(ctx, PAL.silver, 2.5);
     ctx.restore();
@@ -541,9 +555,10 @@ export function drawSkeleton(
     ctx.strokeStyle = `rgba(255, 60, 60, ${0.4 + telegraph * 0.5})`;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(x, y - h * 0.4, h * 0.55, -0.4, 0.8);
+    ctx.arc(0, -h * 0.4, h * 0.55, -0.4, 0.8);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 export function drawGoblin(
@@ -555,9 +570,15 @@ export function drawGoblin(
   t: number,
   telegraph: number,
   flash = 0,
+  attackAnim = 0,
+  moving = false,
 ): void {
-  const frame = Math.floor(t * 9 + x * 0.01) % 2 === 0 ? "enemy_goblin_1.png" : "enemy_goblin_2.png";
-  drawSprite(ctx, telegraph > 0 ? "enemy_goblin_2.png" : frame, x, y, h, {
+  const lunging = telegraph > 0 || attackAnim > 0;
+  const pose = enemyWalkPose(t, facing, moving, lunging);
+  ctx.save();
+  ctx.translate(x, y - pose.bob);
+  ctx.rotate(pose.lean);
+  drawSprite(ctx, lunging ? "enemy_goblin_2.png" : "enemy_goblin_1.png", 0, 0, h, {
     flip: facing > 0,
     anchor: "feet",
     lockEnemyBody: true,
@@ -567,10 +588,11 @@ export function drawGoblin(
     ctx.strokeStyle = `rgba(255,80,40,${0.45 + telegraph * 0.4})`;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(x + facing * h * 0.1, y - h * 0.4);
-    ctx.lineTo(x + facing * h * 0.48, y - h * 0.18);
+    ctx.moveTo(facing * h * 0.1, -h * 0.4);
+    ctx.lineTo(facing * h * 0.48, -h * 0.18);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 export function drawSkeletonKing(

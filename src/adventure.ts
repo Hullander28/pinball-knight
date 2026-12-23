@@ -38,14 +38,13 @@ export function adventureZoom(viewW: number, viewH: number): number {
 export function adventureFootFrac(screenW: number, screenH: number, safeBottom = 0): number {
   const landscape = screenW > screenH && screenH < 520;
   const desktop = !landscape && screenW >= 900;
-  const jumpFrac = landscape ? 0.72 : desktop ? 0.8 : 0.82;
-  const jumpHalf = 30;
-  const gap = landscape ? 12 : 16;
-  const rawCenter = screenH * jumpFrac;
-  const maxCenter = screenH - (safeBottom + 54);
-  const jumpTop = Math.min(rawCenter, maxCenter) - jumpHalf;
-  const feetY = Math.max(screenH * 0.62, jumpTop - gap);
-  return Math.min(0.88, feetY / Math.max(1, screenH));
+  const target = landscape || desktop ? 0.85 : 0.87;
+  const buttonY = landscape || desktop ? 0.94 : 0.935;
+  const buttonHalf = landscape ? 24 : desktop ? 34 : 32;
+  const maxCenter = screenH - (safeBottom + buttonHalf + 6);
+  const buttonTop = Math.min(screenH * buttonY, maxCenter) - buttonHalf;
+  const feetY = Math.min(screenH * target, buttonTop - 10);
+  return Math.max(0.72, Math.min(0.9, feetY / Math.max(1, screenH)));
 }
 
 function safeBottomInset(): number {
@@ -90,6 +89,8 @@ interface Enemy {
   kx: number;
   anim: number;
   patrol: number;
+  attackAnim: number;
+  moving: boolean;
 }
 
 interface Coin {
@@ -186,6 +187,8 @@ function enemy(
     kx: 0,
     anim: x * 0.01,
     patrol: kind === "goblin" ? 110 : 86,
+    attackAnim: 0,
+    moving: false,
   };
 }
 
@@ -486,7 +489,7 @@ export class AdventureMode {
     this.px = this.stage.spawnX;
     this.py = this.stage.ground;
     this.camX = Math.max(0, this.px - 180);
-    this.camY = Math.max(0, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.76);
+    this.camY = Math.max(0, this.py - (VIEW_H / ADVENTURE_ZOOM) * 0.87);
     this.hurtT = 1.2;
     this.gateOpen = false;
     this.bossX = this.stage.gateX - 180;
@@ -924,6 +927,8 @@ export class AdventureMode {
     e.flash = 0.14;
     e.stun = 0.22;
     e.telegraph = 0;
+    e.attackAnim = 0;
+    e.moving = false;
     const away = e.x >= this.px ? 1 : -1;
     e.kx = away * (bash ? 260 : 190);
     this.audio.hit();
@@ -1009,8 +1014,10 @@ export class AdventureMode {
       e.flash = Math.max(0, e.flash - dt);
       e.stun = Math.max(0, e.stun - dt);
       e.turnCd = Math.max(0, e.turnCd - dt);
+      e.attackAnim = Math.max(0, e.attackAnim - dt);
       e.cooldown -= dt;
       e.anim += dt;
+      e.moving = false;
       const dx = this.px - e.x;
       const chasing = Math.abs(dx) < 260;
       if (e.stun <= 0) {
@@ -1032,12 +1039,23 @@ export class AdventureMode {
             this.playerHit();
           }
           e.cooldown = 1.1;
+          e.attackAnim = 0.24;
         }
-      } else if (e.stun <= 0 && Math.abs(dx) < 54 && e.cooldown <= 0) {
+      } else if (e.stun <= 0 && e.attackAnim <= 0 && Math.abs(dx) < 54 && e.cooldown <= 0) {
         e.telegraph = 0.38;
-      } else if (e.stun <= 0) {
-        const speed = Math.abs(e.vx) || (e.kind === "goblin" ? 70 : 46);
-        e.x += e.facing * speed * dt * (chasing ? 1.15 : 0.6);
+      } else if (e.stun <= 0 && e.attackAnim <= 0) {
+        const holdMelee = chasing && Math.abs(dx) < 46;
+        if (!holdMelee) {
+          const speed = Math.abs(e.vx) || (e.kind === "goblin" ? 70 : 46);
+          const step = e.facing * speed * dt * (chasing ? 1.15 : 0.6);
+          let next = e.x + step;
+          if (chasing) {
+            if (e.facing > 0) next = Math.min(next, this.px - 46);
+            else next = Math.max(next, this.px + 46);
+          }
+          e.moving = Math.abs(next - e.x) > 0.05;
+          e.x = next;
+        }
       }
       e.x += e.kx * dt;
       e.kx *= Math.max(0, 1 - dt * 8);
@@ -1080,7 +1098,7 @@ export class AdventureMode {
       }
     } else if (Math.abs(dx) < 110 && this.bossCd <= 0) {
       this.bossTele = 0.5;
-    } else {
+    } else if (Math.abs(dx) >= 70) {
       this.bossX += this.bossFacing * (this.bossCracked ? 50 : 80) * dt;
       this.bossX = Math.max(this.stage.gateX - 360, Math.min(this.stage.gateX - 40, this.bossX));
     }
@@ -1246,8 +1264,8 @@ export class AdventureMode {
     for (const e of this.stage.enemies) {
       if (!e.alive) continue;
       const eh = e.kind === "goblin" ? 62 : e.kind === "guard" ? 70 : 66;
-      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, e.anim, e.telegraph, e.flash);
-      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, e.anim, e.shielded || e.kind === "guard", e.telegraph, e.flash);
+      if (e.kind === "goblin") drawGoblin(ctx, e.x, e.y, eh, e.facing, e.anim, e.telegraph, e.flash, e.attackAnim, e.moving);
+      else drawSkeleton(ctx, e.x, e.y, eh, e.facing, e.anim, e.shielded || e.kind === "guard", e.telegraph, e.flash, e.attackAnim, e.moving);
     }
 
     if (this.stage.boss && this.bossAlive) {

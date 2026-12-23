@@ -75,6 +75,15 @@ const PREV_ADVENTURE: Record<string, ButtonPos> = {
   bash: { x: 86, y: 76 },
 };
 
+const PREV2_ADVENTURE: Record<string, ButtonPos> = {
+  left: { x: 11, y: 91 },
+  right: { x: 32, y: 91 },
+  jump: { x: 68, y: 82 },
+  slash: { x: 86, y: 91 },
+  ball: { x: 60, y: 91 },
+  bash: { x: 88, y: 82 },
+};
+
 const LEGACY_PINBALL: Record<string, ButtonPos> = {
   flipL: { x: 14, y: 84 },
   flipR: { x: 86, y: 84 },
@@ -84,12 +93,12 @@ const LEGACY_PINBALL: Record<string, ButtonPos> = {
 
 export function defaultAdventureButtons(leftHanded: boolean): Record<string, ButtonPos> {
   const buttons: Record<string, ButtonPos> = {
-    left: { x: 11, y: 91 },
-    right: { x: 32, y: 91 },
-    jump: { x: 68, y: 82 },
-    slash: { x: 86, y: 91 },
-    ball: { x: 60, y: 91 },
-    bash: { x: 88, y: 82 },
+    left: { x: 9, y: 93.5 },
+    right: { x: 25.5, y: 93.5 },
+    ball: { x: 43, y: 93.5 },
+    jump: { x: 58, y: 93.5 },
+    slash: { x: 74, y: 93.5 },
+    bash: { x: 90, y: 93.5 },
   };
   return leftHanded ? mirrorButtons(buttons) : buttons;
 }
@@ -112,21 +121,21 @@ export function viewportAdventureButtons(
   const landscape = viewW > viewH && viewH < 520;
   const buttons: Record<string, ButtonPos> = landscape
     ? {
-        left: { x: 8, y: 88 },
-        right: { x: 20, y: 88 },
-        jump: { x: 74, y: 72 },
-        slash: { x: 90, y: 88 },
-        ball: { x: 62, y: 88 },
-        bash: { x: 90, y: 72 },
+        left: { x: 7, y: 94 },
+        right: { x: 16, y: 94 },
+        ball: { x: 62, y: 94 },
+        jump: { x: 74, y: 94 },
+        bash: { x: 85, y: 94 },
+        slash: { x: 95, y: 94 },
       }
     : viewW >= 900
       ? {
-          left: { x: 8, y: 92 },
-          right: { x: 18, y: 92 },
-          jump: { x: 78, y: 80 },
-          slash: { x: 90, y: 92 },
-          ball: { x: 68, y: 92 },
-          bash: { x: 90, y: 80 },
+          left: { x: 7, y: 94 },
+          right: { x: 15, y: 94 },
+          ball: { x: 70, y: 94 },
+          jump: { x: 78, y: 94 },
+          bash: { x: 86, y: 94 },
+          slash: { x: 94, y: 94 },
         }
       : defaultAdventureButtons(false);
   return leftHanded ? mirrorButtons(buttons) : buttons;
@@ -171,7 +180,15 @@ export function isStockLayout(
   const previous = layout === "adventure"
     ? (leftHanded ? mirrorButtons(PREV_ADVENTURE) : PREV_ADVENTURE)
     : null;
-  return sameButtons(buttons, current) || sameButtons(buttons, legacy) || (previous ? sameButtons(buttons, previous) : false);
+  const previous2 = layout === "adventure"
+    ? (leftHanded ? mirrorButtons(PREV2_ADVENTURE) : PREV2_ADVENTURE)
+    : null;
+  return (
+    sameButtons(buttons, current) ||
+    sameButtons(buttons, legacy) ||
+    (previous ? sameButtons(buttons, previous) : false) ||
+    (previous2 ? sameButtons(buttons, previous2) : false)
+  );
 }
 
 export function playButtons(
@@ -196,7 +213,7 @@ export function mirrorButtons(buttons: Record<string, ButtonPos>): Record<string
 export function defaultSettings(): ControlSettings {
   return {
     touchSize: 1,
-    touchOpacity: 0.82,
+    touchOpacity: 0.7,
     leftHanded: false,
     adventure: defaultAdventureButtons(false),
     pinball: defaultPinballButtons(false),

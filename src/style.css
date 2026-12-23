@@ -92,19 +92,19 @@ body,
 }
 
 #touch .btn.jump {
-  background: rgba(36, 92, 180, 0.55);
+  background: rgba(36, 92, 180, 0.46);
 }
 
 #touch .btn.slash {
-  background: rgba(180, 35, 58, 0.58);
+  background: rgba(180, 35, 58, 0.48);
 }
 
 #touch .btn.ball {
-  background: rgba(90, 40, 150, 0.58);
+  background: rgba(90, 40, 150, 0.48);
 }
 
 #touch .btn.bash {
-  background: rgba(180, 130, 30, 0.55);
+  background: rgba(180, 130, 30, 0.46);
 }
 
 #touch .btn.move {
@@ -112,7 +112,7 @@ body,
   height: 78px;
   min-width: 78px;
   border-radius: 50%;
-  background: rgba(36, 70, 140, 0.55);
+  background: rgba(36, 70, 140, 0.46);
 }
 
 #touch .btn.flip-l,
@@ -580,6 +580,21 @@ body,
   }
   .controls-card .binds {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 520px), (orientation: portrait) {
+  #touch .btn {
+    min-width: 54px;
+    height: 48px;
+    padding: 0 6px;
+    font-size: 11px;
+    border-radius: 14px;
+  }
+  #touch .btn.move {
+    width: 62px;
+    height: 62px;
+    min-width: 62px;
   }
 }
 

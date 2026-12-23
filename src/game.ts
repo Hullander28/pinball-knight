@@ -806,6 +806,18 @@ export class Game {
                 flash: enemy.flash,
                 stun: enemy.stun,
                 turnCd: enemy.turnCd,
+                telegraph: enemy.telegraph,
+                attackAnim: enemy.attackAnim,
+                moving: enemy.moving,
+                cooldown: enemy.cooldown,
+                sprite:
+                  enemy.telegraph > 0 || enemy.attackAnim > 0
+                    ? enemy.kind === "goblin"
+                      ? "enemy_goblin_2.png"
+                      : "enemy_skeleton_2.png"
+                    : enemy.kind === "goblin"
+                      ? "enemy_goblin_1.png"
+                      : "enemy_skeleton_1.png",
               }))
             : [],
           slash: this.adventure

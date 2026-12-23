@@ -393,7 +393,9 @@ export class Input {
     const size = this.settings.touchSize;
     const opacity = this.settings.touchOpacity;
     const sab = typeof document === "undefined" ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sab")) || 0;
-    const maxY = 100 - ((sab + 54) / Math.max(1, this.viewH)) * 100;
+    const landscape = this.viewW > this.viewH && this.viewH < 520;
+    const half = layout === "adventure" ? (landscape ? 24 : this.viewW >= 900 ? 34 : 32) : 48;
+    const maxY = 100 - ((sab + half + 6) / Math.max(1, this.viewH)) * 100;
     const y = Math.min(pos.y, Math.max(12, maxY));
     return `left:${pos.x}%;top:${y}%;right:auto;bottom:auto;transform:translate(-50%,-50%) scale(${size});opacity:${opacity}`;
   }
