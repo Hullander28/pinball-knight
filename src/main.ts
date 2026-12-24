@@ -5,6 +5,19 @@ const canvas = document.querySelector<HTMLCanvasElement>("#game");
 const touch = document.querySelector<HTMLElement>("#touch");
 if (!canvas || !touch) throw new Error("Missing game root");
 
+function registerServiceWorker(): void {
+  if (!("serviceWorker" in navigator)) return;
+  const local = location.hostname === "localhost";
+  if (location.protocol !== "https:" && !local) return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch((err: unknown) => {
+      console.error(err);
+    });
+  });
+}
+
+registerServiceWorker();
+
 function paintLoader(message: string, progress = 0): void {
   const ctx = canvas!.getContext("2d");
   if (!ctx) return;
